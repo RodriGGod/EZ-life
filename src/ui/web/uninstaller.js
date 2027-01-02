@@ -131,7 +131,7 @@ const Uninstaller = (() => {
     async function uninstall(p) {
         const yes = await confirmBox({
             title: 'Uninstall ' + p.name + '?',
-            text: 'Its own uninstaller will open, and it may ask you more questions. Afterwards EZLife shows you what it left behind.',
+            text: (p.steam ? 'Steam will open and ask you to confirm it there too.' : 'Its own uninstaller will open, and it may ask you more questions.') + ' Afterwards EZLife shows you what it left behind.',
             yes: 'Yes, uninstall',
             items: [
                 ...(p.advice === 'keep' ? [{ label: 'Not recommended. ' + p.reason, value: '' }] : []),
@@ -224,12 +224,19 @@ const Uninstaller = (() => {
         }
         if (phase !== 'done') {
             title('Uninstalling ' + program.name + '...');
-            say(phase === 'open'
+            say(program.steam
+                ? 'Steam is asking you to confirm in its own window, which may be behind this one. If Steam was closed, it has to start first. Nothing is removed until you accept there.'
+                : phase === 'open'
                 ? 'Follow the steps in its own window. It may be behind this one.'
                 : 'It is still in the Windows list. Finish it in its window, or stop waiting if you cancelled it.');
             const stop = el('button', 'btn-copy-path health-open', 'Stop waiting');
             stop.onclick = stopWaiting;
             box.appendChild(stop);
+            if (program.steam) {
+                const again = el('button', 'btn-copy-path health-open primary', 'Ask Steam again');
+                again.onclick = () => window.pywebview.api.desinstalar_programa(program.id);
+                box.appendChild(again);
+            }
             return box;
         }
         if (!removed) {

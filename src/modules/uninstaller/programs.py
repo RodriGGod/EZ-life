@@ -109,11 +109,12 @@ def is_own_folder(folder):
     return not any(usage.is_inside(folder, s) for s in shared if s)
 
 
-def program_folder(values, command):
+def program_folder(values, command, steam_id=None):
     """Where the program is: what it declares, or where its icon or uninstaller are."""
     candidates = [_text(values, "InstallLocation").strip('"')]
     icon = command_exe(_text(values, "DisplayIcon")) or re.sub(r",-?\d+$", "", _text(values, "DisplayIcon")).strip('"')
-    candidates += [ntpath.dirname(p) for p in (icon, command[0] if command else "") if p]
+    if not steam_id:    # the icon and uninstaller of a Steam game are in Steam's own folder
+        candidates += [ntpath.dirname(p) for p in (icon, command[0] if command else "") if p]
     for folder in candidates:
         if ntpath.isabs(folder) and is_own_folder(folder):
             return ntpath.normpath(folder)
@@ -151,9 +152,10 @@ def folder_size(folder, skip=()):
 
 def _program(place, key_name, values, changed):
     command = None if values.get("NoRemove") == 1 else uninstall_command(key_name, values)
-    folder = program_folder(values, command)
-    size = values.get("EstimatedSize")      # KB
     steam = re.match(r"Steam App (\d+)$", key_name)
+    steam_id = steam.group(1) if steam else None
+    folder = program_folder(values, command, steam_id)
+    size = values.get("EstimatedSize")      # KB
     return {
         "id": f"{place}|{key_name}",
         "name": _text(values, "DisplayName"),
@@ -165,7 +167,7 @@ def _program(place, key_name, values, changed):
         "size": size * 1024 if isinstance(size, int) and size > 0 else None,
         "command": command,
         "uninstaller_missing": bool(command) and ntpath.isabs(command[0]) and not os.path.exists(command[0]),
-        "steam_id": steam.group(1) if steam else None,
+        "steam_id": steam_id,
         "own": key_name == _OWN_KEY,
         "last_used": None,
         "running": False,
