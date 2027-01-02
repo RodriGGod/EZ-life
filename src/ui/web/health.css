@@ -426,6 +426,10 @@ input[type="text"].un-search {
     color: #bbb;
 }
 
+.un-current .health-open + .health-open {
+    margin-left: 8px;
+}
+
 /* Lo que está pasando ahora: desinstalación en marcha y restos */
 .un-current {
     margin-top: 12px;
@@ -440,8 +444,4 @@ input[type="text"].un-search {
     margin-bottom: 6px;
     font-size: 0.85rem;
     color: #fff;
-}
-
-.un-current .health-open + .health-open {
-    margin-left: 8px;
 }
