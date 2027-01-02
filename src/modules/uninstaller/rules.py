@@ -147,8 +147,8 @@ def recommend(program, kind, now=None):
     now = time.time() if now is None else now
     if program["own"]:
         return {"advice": None, "reason": "This is EZLife itself. Remove it from Windows if you want to."}
-    if program["folder_missing"] and (program["uninstaller_missing"] or not program["command"]):
-        return {"advice": "broken", "reason": "Its folder and its uninstaller no longer exist. The entry takes up no "
+    if program["folder_missing"] and (program["uninstaller_missing"] or not program["command"] or program["steam_id"]):
+        return {"advice": "broken", "reason": "Its folder is not there, unless it is on a drive that is not connected. The entry takes up no "
                 "space; Windows offers to take it off the list if you uninstall it from Installed apps."}
     if kind == "system":
         return {"advice": "keep", "reason": "Other things on your PC depend on it."}
@@ -179,5 +179,6 @@ def present(program, now=None):
         "installed": time.strftime("%Y-%m-%d", time.localtime(program["installed"])),
         "last_used_days": days,
         "steam": bool(program["steam_id"]),
-        "removable": bool(program["command"]) and not program["own"] and not program["uninstaller_missing"],
+        "removable": bool(program["command"]) and not program["own"] and not program["uninstaller_missing"]
+                     and not (program["steam_id"] and program["folder_missing"]),
     }

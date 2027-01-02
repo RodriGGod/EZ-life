@@ -166,6 +166,7 @@ def test_unused_needs_a_date_and_an_old_installation():
 def test_broken_and_own():
     assert _advice(folder="C:\\App", folder_missing=True, uninstaller_missing=True) == "broken"
     assert _advice(folder="C:\\App", folder_missing=True) is None
+    assert _advice(folder="C:\\App", folder_missing=True, steam_id="1") == "broken"     # Steam's .exe is always there
     own = rules.present(_program("EZLife Tool", own=True, last_used=NOW - 900 * DAY), NOW)
     assert not own["removable"] and own["advice"] is None
 
