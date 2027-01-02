@@ -6,6 +6,7 @@ not carry (graphics above all), it opens the maker's official page.
 Scanning is read only. Nothing is ticked for the user.
 """
 import os
+import time
 
 from core.logger import get_logger
 from modules.drivers import collectors, installer, rules
@@ -16,19 +17,23 @@ _data = None       # collectors.installed() of the last scan
 _pending = None    # collectors.pending() of the last search; None = not asked yet
 
 
+def _view():
+    return rules.present(_data, _pending, time.strftime("%Y-%m-%d"))
+
+
 def scan():
     """Read the installed drivers. Forgets the last Windows Update answer."""
     global _data, _pending
     _data = collectors.installed()
     _pending = None
-    return rules.present(_data, None)
+    return _view()
 
 
 def search_updates():
     """Ask Windows Update. Can take minutes."""
     global _pending
     _pending = collectors.pending()
-    return rules.present(_data, _pending)
+    return _view()
 
 
 def install(ids):
@@ -53,7 +58,7 @@ def install(ids):
         except Exception:
             _log.exception("No se pudieron volver a leer los drivers")
     return {"failed": result["failed"], "installed": titles, "reboot": result["reboot"],
-            "view": rules.present(_data, _pending)}
+            "view": _view()}
 
 
 def open_link(link_id):
