@@ -207,7 +207,7 @@ Everything is written to `drivers.log`.
 
 ## Boosters
 
-**Game** (`boosters/game.py`). `scan()` only reads: the apps open now, with the
+**Gaming** (`boosters/game.py`). `scan()` only reads: the apps open now, with the
 memory and processor each one uses. `close(ids)` closes what the user confirmed.
 
 - **Never listed** (`rules.is_protected`): anything in the Windows folder, services
@@ -231,6 +231,9 @@ memory and processor each one uses. `close(ids)` closes what the user confirmed.
   To teach it a program, add its exe name to `KNOWN`.
 - **Each tick the user changes is remembered** at once (`boosters.game.elecciones`
   in `config.json`, `{app id: ticked}`) and wins over the default next time.
+- **An app that is running again right after being closed** (Windows or its own
+  service reopens it) is remembered (`boosters.game.vuelven`) and becomes "keep":
+  closing it does not help.
 - The UI folds the apps by category, with one tick box for the whole group.
 - **Closing** asks the windows to close like the X button does and waits. An app
   that still shows a window (it is asking whether to save) is left open and

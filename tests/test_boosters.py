@@ -198,6 +198,17 @@ def test_close_never_touches_what_has_to_stay_open(desktop):
     assert needed.alive and answer["closed"] == [] and answer["failed"] == []
 
 
+def test_app_that_starts_again_by_itself_is_not_offered_again(desktop, config, monkeypatch):
+    desktop("widget", FakeProc(1), window=False)
+    desktop("editor", FakeProc(2))
+    # After closing, Windows has started the widget again
+    monkeypatch.setattr(game, "scan", lambda config=None: {"memory": {}, "items": [{"id": "widget"}]})
+    game.close(["widget", "editor"])
+    assert game._reopened(config) == {"widget"}
+    game.set_choice("editor", False, config=config)     # saving a choice keeps the list
+    assert game._reopened(config) == {"widget"}
+
+
 def test_choices_are_remembered_after_reopening_ezlife(tmp_path):
     from core.config import Config
     path = str(tmp_path / "config.json")

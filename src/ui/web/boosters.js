@@ -2,7 +2,7 @@
 // cierra al confirmar. Streaming: el set-up elegido una vez, abierto con un botón.
 const Boosters = (() => {
     const TABS = [
-        { id: 'game', label: 'Game' },
+        { id: 'game', label: 'Gaming' },
         { id: 'streaming', label: 'Streaming' },
     ];
     const STREAM_STATUS = { opened: 'Opened', already: 'Already open', failed: 'Not opened' };

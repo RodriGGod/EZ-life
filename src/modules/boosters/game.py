@@ -108,15 +108,24 @@ def _choices(config):
     return {app_id: ticked for app_id, ticked in stored.items() if isinstance(ticked, bool)}
 
 
+def _reopened(config):
+    """Ids of the apps that were running again right after EZLife closed them."""
+    stored = config.get_booster("game").get("vuelven", [])
+    return {i for i in stored if isinstance(i, str)} if isinstance(stored, list) else set()
+
+
 def set_choice(app_id, ticked, config=None):
     """Remember that the user ticked or unticked an app, for next time."""
     config = config or get_config()
-    return config.update_booster("game", {"elecciones": {**_choices(config), app_id: bool(ticked)}})
+    choices = {**_choices(config), app_id: bool(ticked)}
+    return config.update_booster("game", {**config.get_booster("game"), "elecciones": choices})
 
 
 def _collect(sample=CPU_SAMPLE, config=None):
     """[(item for the UI, [psutil processes])], what gets closed first, then by memory."""
-    choices = _choices(config or get_config())
+    config = config or get_config()
+    choices = _choices(config)
+    reopened = _reopened(config)
     processes = read_processes()
     own = _own_pids()
     me = psutil.Process().username()
@@ -154,6 +163,8 @@ def _collect(sample=CPU_SAMPLE, config=None):
         # Without a processor reading (when closing), "uses almost nothing" cannot be told
         kind, category, why = rules.classify(
             root["exe"], company, description, memory if sample else rules.SMALL_MEMORY, cpu, window)
+        if exe_id in reopened and kind != "keep":
+            kind, category, why = "keep", "", "It started again by itself right after being closed, so closing it does not help."
         found.append(({
             "id": exe_id,
             "name": description or os.path.splitext(root["name"])[0],
@@ -250,5 +261,11 @@ def close(ids, config=None):
             closed.append(item["name"])
             freed += item["memory"]
 
+    answer = scan(config)
+    # Closed and already running again: something reopens it, so it is not offered again
+    back = {item["id"] for item, _ in targets if item["name"] in closed} & {i["id"] for i in answer["items"]}
+    if back:
+        config.update_booster("game", {**config.get_booster("game"), "vuelven": sorted(_reopened(config) | back)})
+        answer = scan(config)
     _log.info(f"Game booster: cerrados {closed}; no cerrados {[f['label'] for f in failed]}")
-    return {"closed": closed, "freed": freed, "failed": failed, **scan(config)}
+    return {"closed": closed, "freed": freed, "failed": failed, **answer}
