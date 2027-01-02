@@ -219,10 +219,12 @@ memory and processor each one uses. `close(ids)` closes what the user confirmed.
   inside its launcher's folder, which is why launchers are "better left open".
 - **The booster decides** (`rules.classify`), so the user does not have to know
   what each thing is. Three kinds: "close" (not needed to play, ticked),
-  "optional" (game launchers, voice chat, games: closable, not ticked) and "keep"
+  "optional" (game launchers, voice chat, games, terminals and program runners
+  that may be running the user's work: closable, not ticked) and "keep"
   (something needs it: shown with the reason, with no tick box, and `close()`
   refuses it). In order: a program in `rules.KNOWN` (by exe name); a program in a
-  games folder; software of a PC or device maker (`DEVICE_COMPANIES`: fans,
+  games folder; software of a PC or device maker (`DEVICE_COMPANIES` and
+  `DEVICE_FOLDERS`: fans,
   lights, microphone...) is "keep"; something from Microsoft that EZLife does not
   know may be a part of Windows, "keep"; an unknown background program that uses
   almost nothing is "keep" (closing it would not help); anything else is "close".

@@ -46,6 +46,12 @@ BIG = 500 * 1024 ** 2
     (r"C:\Program Files\ASUS\ARMOURY CRATE Service\NoiseCancelingEngine.exe", "ASUS", "keep"),
     (r"C:\Program Files\ASUS\ArmourySocketServer\ArmourySocketServer.exe", "ASUSTeK COMPUTER INC.", "keep"),
     (r"C:\Program Files\LGHUB\lghub.exe", "Logitech, Inc.", "keep"),
+    (r"C:\Program Files (x86)\ASUS\ArmouryDevice\asus_framework.exe", "Node.js", "keep"),      # by folder
+    (r"C:\Program Files\Maker\AacHal.exe", "ASUSTeK Computer Inc.", "keep"),
+    (r"C:\Program Files\Microsoft GameInput\x64\GameInput.exe", "Microsoft Corporation", "keep"),
+    (r"C:\Program Files\nodejs\node.exe", "Node.js", "optional"),                            # maybe his work
+    (r"C:\Users\me\AppData\Local\Programs\Python\Python312\python.exe", "Python Software Foundation", "optional"),
+    (r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal\OpenConsole.exe", "Microsoft Corporation", "optional"),
     (r"C:\Program Files\Riot Vanguard\vgtray.exe", "Riot Games, Inc.", "keep"),
     (r"C:\Apps\Unknown\unknown.exe", "Maker Inc", "close"),                                   # the booster decides
     (r"C:\Apps\Unknown\unknown.exe", None, "close"),

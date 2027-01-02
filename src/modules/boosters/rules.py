@@ -32,6 +32,11 @@ DEVICE_COMPANIES = (
     "steinberg", "voicemod", "krisp",
 )
 
+# The same, by folder: some of their helpers carry another company's name
+DEVICE_FOLDERS = ("\\asus\\", "\\armoury", "\\rog ", "\\lghub\\", "\\logitech\\", "\\razer\\",
+                  "\\corsair\\", "\\steelseries\\", "\\msi\\", "\\gigabyte\\", "\\asrock\\",
+                  "\\hyperx\\", "\\nzxt", "\\elgato\\")
+
 # An unknown program in the background that uses less than this is not worth closing
 SMALL_MEMORY = 50 * 1024 ** 2
 SMALL_CPU = 1
@@ -76,8 +81,15 @@ KNOWN = {
             "gamebar.exe", "gamebarftserver.exe", "xboxpcapp.exe", "xboxpcappft.exe", "msn.exe"),
     **_rows("close", "Developer tools", "Code editor or developer tool. Not needed to play.",
             "code.exe", "cursor.exe", "devenv.exe", "idea64.exe", "pycharm64.exe", "webstorm64.exe",
-            "rider64.exe", "sublime_text.exe", "notepad++.exe", "node.exe", "docker desktop.exe",
-            "com.docker.backend.exe", "windowsterminal.exe", "claude.exe", "unity hub.exe", "unity.exe"),
+            "rider64.exe", "sublime_text.exe", "notepad++.exe", "docker desktop.exe",
+            "com.docker.backend.exe", "claude.exe", "unity hub.exe", "unity.exe"),
+
+    **_rows("optional", "Scripts and terminals",
+            "Terminal or program runner. It may be running something of yours: what it is doing is lost if closed.",
+            "node.exe", "python.exe", "pythonw.exe", "py.exe", "uv.exe", "uvx.exe", "openconsole.exe",
+            "windowsterminal.exe", "pwsh.exe", "bash.exe", "wsl.exe", "wslhost.exe", "java.exe",
+            "javaw.exe", "dotnet.exe", "deno.exe", "bun.exe", "ruby.exe", "php.exe", "git.exe",
+            "cargo.exe", "go.exe", "npm.exe", "npx.exe"),
 
     **_rows("optional", "Game launchers", "Game launcher. Many games need it open, and games started from it can close with it.",
             "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "battle.net.exe",
@@ -99,6 +111,8 @@ KNOWN = {
             "sonar.exe", "equalizerapo.exe"),
     **_rows("keep", "", "Fan, temperature or graphics card control. Closing it can undo your fan or overclock settings.",
             "msiafterburner.exe", "rtss.exe", "hwinfo64.exe", "fancontrol.exe"),
+    **_rows("keep", "", "Game controller input, made by Microsoft. Gamepads can stop working without it.",
+            "gameinputsvc.exe", "gameinputredistservice.exe", "gameinput.exe"),
     **_rows("keep", "", "Web engine that shows the windows of other apps. It closes with the app that uses it.",
             "msedgewebview2.exe"),
 }
@@ -139,7 +153,7 @@ def is_protected(exe, user, company_of, current_user, windows_dir):
 def classify(exe, company, description=None, memory=0, cpu=0, window=False):
     """
     Decide for the user, in this order: a program EZLife knows; a game; software
-    of a PC or device maker (never offered); something from Microsoft that EZLife
+    of a PC or device maker, by company, description or folder (never offered); something from Microsoft that EZLife
     does not know (it may be a part of Windows: never offered); an unknown
     background program that uses almost nothing (not worth the risk); anything
     else is not needed to play.
@@ -155,7 +169,8 @@ def classify(exe, company, description=None, memory=0, cpu=0, window=False):
     if any(folder in path for folder in GAME_FOLDERS):
         return "optional", "Games", "It is in a games folder, so it looks like a game or part of one."
     maker = "Made by " + company + "." if company else "Its maker is not stated."
-    if _matches(company, DEVICE_COMPANIES):
+    if (_matches(company, DEVICE_COMPANIES) or _matches(description, DEVICE_COMPANIES)
+            or any(folder in path for folder in DEVICE_FOLDERS)):
         return "keep", "", maker + " Software of your PC or of a device: fans, lights, sound or buttons can depend on it."
     if _matches(company, ("microsoft",)):
         return "keep", "", "Made by Microsoft and not known to EZLife. It may be a part of Windows."
