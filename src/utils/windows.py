@@ -10,11 +10,13 @@ _WS_EX_TOOLWINDOW = 0x80
 _DWMWA_CLOAKED = 14
 
 
-def visible_windows():
+def visible_windows(hidden_too=False):
     """
     Returns:
         dict: {process id: [window handles]} of the windows shown on screen or
-              in the taskbar. Hidden, tool and suspended app windows do not count.
+              in the taskbar. Hidden, tool and suspended app windows do not count,
+              unless `hidden_too`: then every top-level window, as for a program
+              that sits in the tray.
     """
     from ctypes import wintypes
 
@@ -32,6 +34,11 @@ def visible_windows():
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def each(hwnd, _):
+        if hidden_too:
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            found.setdefault(pid.value, []).append(hwnd)
+            return True
         if not user32.IsWindowVisible(hwnd) or not user32.GetWindowTextLengthW(hwnd):
             return True
         if get_style(hwnd, _GWL_EXSTYLE) & _WS_EX_TOOLWINDOW:

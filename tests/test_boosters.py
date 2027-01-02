@@ -350,9 +350,9 @@ def test_broken_stored_entries_are_dropped(setup):
     assert [(a["nombre"], a["activo"], a["args"]) for a in apps] == [("obs64", True, "")]
 
 
-def _shortcut(path, target, unicode=False, id_list=b""):
+def _shortcut(path, target, unicode=False, id_list=b"", arguments=False):
     """Write a minimal .lnk file that points to `target`."""
-    flags = 0x2 | (0x1 if id_list else 0)
+    flags = 0x2 | (0x1 if id_list else 0) | (0x20 if arguments else 0)
     header = struct.pack("<I", 0x4C) + b"\0" * 16 + struct.pack("<I", flags) + b"\0" * 52
     ids = struct.pack("<H", len(id_list)) + id_list if id_list else b""
     if unicode:
@@ -440,3 +440,119 @@ def test_add_takes_a_path_copied_with_quotes(setup):
     obs = exe("obs64.exe")
     state = streaming.add(' "' + obs + '" ', config=config)
     assert state["ok"] and state["apps"][0]["ruta"] == obs
+
+
+# --- Streaming booster: closing ---
+
+class StreamProc:
+    """A fake process: closes when asked unless it `asks` something first."""
+    def __init__(self, pid, command="", folder="", asks=False):
+        self.pid, self.command, self.folder, self.asks = pid, command, folder, asks
+        self.alive, self.terminated = True, False
+
+    def is_running(self):
+        return self.alive
+
+    def cmdline(self):
+        return self.command.split(" ")
+
+    def cwd(self):
+        return self.folder
+
+    def terminate(self):
+        self.terminated, self.alive = True, False
+
+
+def _running(monkeypatch, *rows):
+    """rows: (pid, ppid, exe, StreamProc). Windows are numbered pid * 10."""
+    processes = [{"proc": proc, "pid": pid, "ppid": ppid, "exe": exe.lower(), "created": pid,
+                  "name": exe.replace("/", "\\").rpartition("\\")[2].lower()} for pid, ppid, exe, proc in rows]
+    asked = []
+
+    def ask(handles):
+        for handle in handles:
+            asked.append(handle)
+            proc = next(p["proc"] for p in processes if p["pid"] == handle // 10)
+            if not proc.asks:
+                proc.alive = False
+
+    monkeypatch.setattr(streaming, "read_processes", lambda: processes)
+    monkeypatch.setattr(streaming.windows, "visible_windows", lambda hidden_too=False: {p["pid"]: [p["pid"] * 10] for p in processes})
+    monkeypatch.setattr(streaming.windows, "ask_to_close", ask)
+    monkeypatch.setattr(streaming, "CLOSE_WAIT", 0)
+    return asked
+
+
+def test_discord_and_spotify_stay_open_unless_the_user_says_otherwise(setup):
+    config, exe, _ = setup
+    streaming.add(exe("obs64.exe"), config=config)
+    streaming.add(exe("Spotify.exe"), config=config)
+    streaming.add(exe("Update.exe"), "Discord", "--processStart Discord.exe", config=config)
+    state = streaming.add("https://dashboard.twitch.tv/", config=config)
+    assert [a["cerrar"] for a in state["apps"]] == [True, False, False, False]
+
+    state = streaming.set_closes(state["apps"][1]["id"], True, config=config)
+    state = streaming.set_closes(state["apps"][0]["id"], False, config=config)
+    assert [a["cerrar"] for a in streaming.get(config=config)["apps"]] == [False, True, False, False]
+
+
+def test_stop_asks_programs_and_never_forces_them(setup, monkeypatch):
+    config, exe, _ = setup
+    obs, bot, spotify, off = exe("obs64.exe"), exe("Streamer.bot.exe"), exe("Spotify.exe"), exe("off.exe")
+    for path in (obs, bot, spotify, off, exe("closed.exe")):
+        streaming.add(path, config=config)
+    streaming.set_active(off.lower(), False, config=config)
+    live = StreamProc(1, asks=True)             # OBS is live: it asks before closing
+    others = [StreamProc(pid) for pid in (2, 3, 4, 5)]
+    asked = _running(monkeypatch, (1, 0, obs, live), (2, 0, bot, others[0]), (3, 0, spotify, others[1]),
+                     (4, 0, off, others[2]), (5, 0, "C:/other/python.exe", others[3]))
+
+    results = streaming.stop(config=config)["results"]
+
+    assert [(r["nombre"], r["status"]) for r in results] == [
+        ("obs64", "still_open"), ("Streamer.bot", "closed"), ("closed", "not_open")]
+    assert sorted(asked) == [10, 20]
+    assert live.alive and not any(p.terminated for p in [live] + others)
+    assert [p.alive for p in others] == [False, True, True, True]    # Spotify, the entry switched off and the rest stay
+
+
+def test_stop_ends_a_script_with_what_it_started_and_nothing_else(setup, tmp_path, monkeypatch):
+    config, _, _ = setup
+    script = tmp_path / "deck_servidor.bat"
+    script.write_text("x")
+    streaming.add(str(script), config=config)
+    folder = str(tmp_path)
+    window = StreamProc(10, command='cmd.exe /c "' + str(script) + '"')
+    server = StreamProc(11)                                   # started by the window
+    music = StreamProc(12)                                    # started by the server, in another window
+    orphan = StreamProc(13, folder=folder)                    # its starter is gone; works in the script's folder
+    other_python = StreamProc(14, folder="C:/my project")     # the user's own
+    other_cmd = StreamProc(15, command="cmd.exe /k")
+    asked = _running(monkeypatch,
+                     (10, 1, "C:/Windows/System32/cmd.exe", window), (11, 10, "C:/py/python.exe", server),
+                     (12, 11, "C:/py/python.exe", music), (13, 999, "C:/py/python.exe", orphan),
+                     (14, 998, "C:/py/python.exe", other_python), (15, 1, "C:/Windows/System32/cmd.exe", other_cmd))
+
+    results = streaming.stop(config=config)["results"]
+
+    assert results == [{"nombre": "deck_servidor", "status": "closed", "reason": ""}] and asked == []
+    assert [p.terminated for p in (window, server, music, orphan)] == [True] * 4
+    assert other_python.alive and other_cmd.alive
+
+
+def test_shortcut_with_options_is_offered_for_a_program_already_added(setup, tmp_path, monkeypatch):
+    config, exe, opened = setup
+    obs, bot = exe("obs64.exe"), exe("Streamer.bot.exe")
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    link = _shortcut(desktop / "OBS Studio.lnk", obs, arguments=True)
+    _shortcut(desktop / "Streamer.bot.lnk", bot)            # no options: nothing to gain
+    monkeypatch.setattr(streaming, "desktop_folders", lambda: [str(desktop)])
+    streaming.add(obs, "Obs64", config=config)
+    state = streaming.add(bot, config=config)
+    assert [a["shortcut"] for a in state["apps"]] == [link, ""]
+
+    state = streaming.use_shortcut(obs.lower(), config=config)
+    assert [(a["nombre"], a["ruta"], a["shortcut"]) for a in state["apps"]][0] == ("Obs64", link, "")
+    streaming.start(config=config)
+    assert opened[0] == (link, None)

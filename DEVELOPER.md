@@ -254,6 +254,15 @@ is switched on, in order.
   points to (`shortcut_target` reads the .lnk), a script a command window is
   running, or the program an updater starts (`--processStart`, Discord).
 - `KNOWN_APPS` is what gets suggested when found installed.
+- **Close set-up** (`stop()`) closes the entries switched on and marked to close
+  (`cerrar`; Discord and Spotify stay open unless the user changes it). A program
+  is asked to close through all its windows, also in the tray, and is never ended
+  by force: OBS asks first when live or recording, and is then reported as still
+  open. A script is ended with everything its command window started, plus
+  programs it left behind that work in the script's folder; other Python or Node
+  programs are not touched.
+- A program added as .exe while a desktop shortcut opens it with options gets a
+  notice and "Use the shortcut" (`use_shortcut`).
 
 Everything is written to `boosters.log`.
 

@@ -3,18 +3,21 @@ Streaming booster: the apps and web pages the user opens to stream, chosen once
 and opened together.
 
 Stored in config.json under "boosters" > "streaming":
-    {"apps": [{"nombre", "ruta", "args", "activo"}]}
+    {"apps": [{"nombre", "ruta", "args", "activo", "cerrar"}]}
+`cerrar` says whether "Close set-up" closes it too.
 `ruta` is a program (.exe), a shortcut (.lnk), a script (.bat, .cmd) or a web address.
 """
 import os
 import re
 import struct
+import time
 
 import psutil
 
 from core.config import get_config
 from core.logger import get_logger
 from modules.detector import find_app
+from utils import windows
 from utils.elevation import ElevationCancelled, launch
 
 _log = get_logger('boosters')
@@ -40,6 +43,9 @@ KNOWN_APPS = [
 
 FILE_TYPES = (".exe", ".lnk", ".bat", ".cmd")
 _SCRIPTS = (".bat", ".cmd")
+# Not closed with the set-up unless the user says so: people keep them open after a stream
+STAY_OPEN = ("discord.exe", "spotify.exe")
+CLOSE_WAIT = 8.0    # seconds for a program to close once asked
 _URL = re.compile(r"^https?://\S+$", re.IGNORECASE)
 
 
@@ -68,6 +74,7 @@ def clean(app):
         "ruta": ruta,
         "args": args if isinstance(args, str) and not is_url(ruta) else "",
         "activo": app.get("activo") is not False,
+        "cerrar": app["cerrar"] if isinstance(app.get("cerrar"), bool) else None,   # None: the default
     }
 
 
@@ -91,6 +98,7 @@ def _state(config, error=""):
     apps = _load(config)
     chosen = {_id(a["ruta"]) for a in apps} | {_target(a) for a in apps}
     shortcuts = desktop_shortcuts()
+    with_options = {target: link for target, link in shortcuts.items() if shortcut_has_arguments(link)}
     suggested = []
     for nombre, exes, patterns, args in KNOWN_APPS:
         ruta = find_app(exes, patterns)
@@ -104,8 +112,10 @@ def _state(config, error=""):
     return {
         "ok": not error,
         "error": error,
-        "apps": [{**a, "id": _id(a["ruta"]), "url": is_url(a["ruta"]),
-                  "missing": not is_url(a["ruta"]) and not os.path.isfile(a["ruta"])} for a in apps],
+        "apps": [{**a, "id": _id(a["ruta"]), "url": is_url(a["ruta"]), "cerrar": _closes(a),
+                  "missing": not is_url(a["ruta"]) and not os.path.isfile(a["ruta"]),
+                  # A desktop shortcut that opens this program with its own options
+                  "shortcut": (not a["args"] and with_options.get(_id(a["ruta"]))) or ""} for a in apps],
         "suggested": suggested,
     }
 
@@ -155,6 +165,51 @@ def set_active(app_id, active, config=None):
     if not _save(config, apps):
         return _state(config, "Could not write the config file")
     return _state(config)
+
+
+def set_closes(app_id, closes, config=None):
+    """Choose whether "Close set-up" closes an entry too."""
+    config = config or get_config()
+    apps = _load(config)
+    for app in apps:
+        if _id(app["ruta"]) == app_id:
+            app["cerrar"] = bool(closes)
+    if not _save(config, apps):
+        return _state(config, "Could not write the config file")
+    return _state(config)
+
+
+def use_shortcut(app_id, config=None):
+    """Swap a program in the set-up for the desktop shortcut that opens it with its options."""
+    config = config or get_config()
+    apps = _load(config)
+    link = desktop_shortcuts().get(app_id)
+    if link and not any(_id(a["ruta"]) == _id(link) for a in apps):
+        for app in apps:
+            if _id(app["ruta"]) == app_id:
+                app["ruta"] = link
+        if not _save(config, apps):
+            return _state(config, "Could not write the config file")
+    return _state(config)
+
+
+def _closes(app):
+    """Does "Close set-up" close this entry? A web page is a tab of the browser: never."""
+    if is_url(app["ruta"]):
+        return False
+    if app["cerrar"] is not None:
+        return app["cerrar"]
+    return os.path.basename(_target(app)) not in STAY_OPEN
+
+
+def shortcut_has_arguments(path):
+    """Does a .lnk shortcut pass options to its program? (HasArguments in its header)"""
+    try:
+        with open(path, "rb") as f:
+            header = f.read(24)
+        return len(header) == 24 and bool(struct.unpack_from("<I", header, 20)[0] & 0x20)
+    except OSError:
+        return False
 
 
 def shortcut_target(path):
@@ -291,4 +346,124 @@ def start(config=None):
                 result.update(status="failed", reason=str(e))
         results.append(result)
     _log.info(f"Streaming booster: {[(r['nombre'], r['status']) for r in results]}")
+    return {"results": results}
+
+
+def read_processes():
+    """Every running process: {"proc", "pid", "ppid", "name", "exe", "created"}, names in lower case."""
+    found = []
+    for proc in psutil.process_iter(["pid", "ppid", "name", "exe", "create_time"]):
+        info = proc.info
+        found.append({"proc": proc, "pid": info["pid"], "ppid": info["ppid"],
+                      "name": (info["name"] or "").lower(), "exe": (info["exe"] or "").lower(),
+                      "created": info["create_time"] or 0})
+    return found
+
+
+def _command_line(proc):
+    try:
+        return " ".join(proc.cmdline()).lower()
+    except psutil.Error:
+        return ""
+
+
+def _folder(proc):
+    try:
+        return proc.cwd().lower().rstrip("\\/")
+    except psutil.Error:
+        return ""
+
+
+def members(app, processes):
+    """
+    The running processes of an entry. For a program, the ones with its path. For
+    a script: the command window that runs it, everything that window started,
+    and programs left behind by it (their starter is gone) that work in the
+    script's folder. Nothing else: other Python or Node programs are not touched.
+    """
+    target = _target(app)
+    if not target.endswith(_SCRIPTS):
+        key = "exe" if os.path.isabs(target) else "name"
+        return [p for p in processes if p[key] == target]
+
+    by_pid = {p["pid"]: p for p in processes}
+    found = {p["pid"] for p in processes if p["name"] == "cmd.exe" and target in _command_line(p["proc"])}
+
+    def parent(p):
+        candidate = by_pid.get(p["ppid"])
+        # A parent created later is another process that got its number
+        return candidate if candidate and candidate["created"] <= p["created"] else None
+
+    grew = True
+    while grew:
+        grew = False
+        for p in processes:
+            up = parent(p)
+            if p["pid"] not in found and up and up["pid"] in found:
+                found.add(p["pid"])
+                grew = True
+    folder = os.path.dirname(target)
+    me = os.getpid()
+    for p in processes:
+        if p["pid"] not in found and p["pid"] != me and p["exe"] and parent(p) is None \
+                and p["name"] != "explorer.exe" and _folder(p["proc"]) == folder:
+            found.add(p["pid"])
+            grew = True
+    while grew:     # and what those started
+        grew = False
+        for p in processes:
+            up = parent(p)
+            if p["pid"] not in found and up and up["pid"] in found:
+                found.add(p["pid"])
+                grew = True
+    return [p for p in processes if p["pid"] in found]
+
+
+def _alive(group):
+    return [p for p in group if p["proc"].is_running()]
+
+
+def stop(config=None):
+    """
+    Close the entries that are switched on and marked to close. A program is
+    asked to close like its X button does, also when it sits in the tray, and is
+    never ended by force: if it asks something (OBS while live or recording) it
+    stays open. A script has no such button: its processes are ended.
+
+    Returns:
+        dict: {"results": [{"nombre", "status": "closed" | "not_open" | "still_open" | "failed", "reason"}]}
+    """
+    config = config or get_config()
+    processes = read_processes()
+    groups = []
+    for app in _load(config):
+        if app["activo"] and _closes(app):
+            groups.append((app, members(app, processes), _target(app).endswith(_SCRIPTS)))
+
+    shown = windows.visible_windows(hidden_too=True)
+    for app, group, script in groups:
+        if script:
+            for p in reversed(group):       # what it started first
+                try:
+                    p["proc"].terminate()
+                except psutil.Error:
+                    pass
+        else:
+            windows.ask_to_close([handle for p in group for handle in shown.get(p["pid"], [])])
+
+    deadline = time.time() + CLOSE_WAIT
+    while any(_alive(group) for _, group, _ in groups) and time.time() < deadline:
+        time.sleep(0.25)
+
+    results = []
+    for app, group, script in groups:
+        result = {"nombre": app["nombre"], "status": "closed", "reason": ""}
+        if not group:
+            result["status"] = "not_open"
+        elif _alive(group) and script:
+            result.update(status="failed", reason="Windows did not allow ending it")
+        elif _alive(group):
+            result.update(status="still_open", reason="It may be asking you something, or it stays in the tray. Close it yourself")
+        results.append(result)
+    _log.info(f"Streaming booster, cerrar: {[(r['nombre'], r['status']) for r in results]}")
     return {"results": results}

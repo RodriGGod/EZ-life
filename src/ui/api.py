@@ -279,6 +279,18 @@ class ConfigAPI:
         """Switch an entry of the streaming set-up on or off."""
         return streaming.set_active(app_id, active)
 
+    def cerrar_con_streaming(self, app_id, closes):
+        """Choose whether "Close set-up" closes an entry of the streaming set-up."""
+        return streaming.set_closes(app_id, closes)
+
+    def usar_acceso_streaming(self, app_id):
+        """Swap a program of the set-up for the desktop shortcut that opens it with options."""
+        return streaming.use_shortcut(app_id)
+
+    def cerrar_streaming(self):
+        """Close what the user confirmed: the set-up entries marked to close."""
+        return streaming.stop()
+
     def iniciar_streaming(self):
         """Open everything that is switched on in the streaming set-up."""
         return streaming.start()

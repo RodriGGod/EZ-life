@@ -5,7 +5,10 @@ const Boosters = (() => {
         { id: 'game', label: 'Gaming' },
         { id: 'streaming', label: 'Streaming' },
     ];
-    const STREAM_STATUS = { opened: 'Opened', already: 'Already open', failed: 'Not opened' };
+    const STREAM_STATUS = {
+        opened: 'Opened', already: 'Already open', failed: 'Failed',
+        closed: 'Closed', not_open: 'Was not open', still_open: 'Still open',
+    };
 
     let tab = TABS[0];
     let busy = false;
@@ -245,8 +248,26 @@ const Boosters = (() => {
     }
 
     const startStream = () => run(async () => {
-        results = (await api().iniciar_streaming()).results;
+        results = { closing: false, list: (await api().iniciar_streaming()).results };
     });
+
+    async function closeStream() {
+        const closing = stream.apps.filter(a => a.activo && a.cerrar);
+        const staying = stream.apps.filter(a => a.activo && !a.cerrar && !a.url);
+        const yes = await confirmBox({
+            title: 'Close your streaming set-up?',
+            text: 'Each program is asked to close, never forced: if OBS is live or recording it asks you first and stays open until you answer. Scripts are ended with what they started.',
+            yes: 'Yes, close (' + closing.length + ')',
+            items: [
+                ...closing.map(a => ({ label: a.nombre, value: 'Closes' })),
+                ...staying.map(a => ({ label: a.nombre, value: 'Stays open' })),
+            ],
+        });
+        if (!yes) return;
+        run(async () => {
+            results = { closing: true, list: (await api().cerrar_streaming()).results };
+        });
+    }
 
     function linkButton(text, onclick) {
         const btn = el('button', 'health-link', text);
@@ -258,9 +279,11 @@ const Boosters = (() => {
     function renderStreaming(list) {
         if (results) {
             const box = el('div', 'un-current');
-            const failed = results.filter(r => r.status === 'failed').length;
-            box.appendChild(el('div', 'un-current-title', failed ? failed + ' could not be opened' : 'Your set-up is open'));
-            results.forEach(r => {
+            const failed = results.list.filter(r => ['failed', 'still_open'].includes(r.status)).length;
+            box.appendChild(el('div', 'un-current-title', results.closing
+                ? (failed ? failed + ' still open' : 'Your set-up is closed')
+                : (failed ? failed + ' could not be opened' : 'Your set-up is open')));
+            results.list.forEach(r => {
                 const line = el('div', 'health-item');
                 line.appendChild(el('span', 'health-label', r.nombre + (r.reason ? '. ' + r.reason + '.' : '')));
                 line.appendChild(el('span', 'health-value', STREAM_STATUS[r.status]));
@@ -279,7 +302,18 @@ const Boosters = (() => {
             const line = el('div', 'health-item' + (app.activo ? '' : ' off'));
             const text = el('span', 'health-label', app.nombre);
             text.appendChild(el('span', 'health-hint', (app.missing ? 'File not found: ' : '') + app.ruta + (app.args ? ' ' + app.args : '')));
+            if (app.shortcut) {
+                const hint = el('span', 'health-hint bo-warning', 'A shortcut on your desktop opens this program with its own options.');
+                hint.appendChild(linkButton('Use the shortcut', () => change(() => api().usar_acceso_streaming(app.id))));
+                text.appendChild(hint);
+            }
             line.appendChild(text);
+            if (!app.url) {
+                const closes = linkButton(app.cerrar ? 'Closes with set-up' : 'Stays open', () => change(() => api().cerrar_con_streaming(app.id, !app.cerrar)));
+                closes.title = 'What CLOSE SET-UP does with it. Click to change.';
+                if (!app.cerrar) closes.classList.add('off');
+                line.appendChild(closes);
+            }
             line.appendChild(linkButton('Remove', () => change(() => api().quitar_streaming(app.id))));
             const sw = el('button', 'health-switch' + (app.activo ? ' on' : ''));
             sw.setAttribute('role', 'switch');
@@ -291,6 +325,16 @@ const Boosters = (() => {
             line.appendChild(sw);
             list.appendChild(line);
         });
+
+        if (stream.apps.some(a => a.activo && a.cerrar)) {
+            const bar = el('div', 'health-bar bo-close');
+            const btn = el('button', 'btn-copy-path health-open', 'Close set-up');
+            btn.disabled = busy;
+            btn.onclick = closeStream;
+            bar.appendChild(btn);
+            bar.appendChild(el('span', 'un-note', 'For when you finish. Closes what says "Closes with set-up".'));
+            list.appendChild(bar);
+        }
 
         if (stream.suggested.length) {
             list.appendChild(el('div', 'health-group', 'Found on this PC'));
