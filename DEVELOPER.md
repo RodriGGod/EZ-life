@@ -241,10 +241,19 @@ memory and processor each one uses. `close(ids)` closes what the user confirmed.
   ended. Ids are matched against a fresh listing.
 
 **Streaming** (`boosters/streaming.py`). The set-up is a list of programs (.exe),
-shortcuts (.lnk) and web addresses (http/https only), saved in `config.json`
-under `boosters.streaming` on every change. `start()` opens what is switched on,
-in order; a program already open is left alone. Programs start from their own
-folder (OBS needs it). `KNOWN_APPS` is what gets suggested when found installed.
+shortcuts (.lnk), scripts (.bat, .cmd) and web addresses (http/https only), saved
+in `config.json` under `boosters.streaming` on every change. `start()` opens what
+is switched on, in order.
+
+- A **shortcut** is started as the .lnk itself, so Windows applies its arguments
+  and its "Start in" folder. The Browse dialog (`utils/windows.pick_file`) returns
+  the .lnk, not the program it points to.
+- **Programs and scripts** start from their own folder (OBS needs it). A script
+  gets its own command window, which stays open while it runs.
+- **Nothing is opened twice**: a program already running, the program a shortcut
+  points to (`shortcut_target` reads the .lnk), a script a command window is
+  running, or the program an updater starts (`--processStart`, Discord).
+- `KNOWN_APPS` is what gets suggested when found installed.
 
 Everything is written to `boosters.log`.
 

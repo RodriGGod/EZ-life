@@ -17,6 +17,7 @@ from modules.detector import detect_targets
 from modules import drivers, health, uninstaller
 from modules.boosters import game, streaming
 from ui.validation import build_updates
+from utils import windows
 from utils.process import restart_process
 
 _log = get_logger('config')
@@ -259,6 +260,16 @@ class ConfigAPI:
     def anadir_streaming(self, ruta, nombre="", args=""):
         """Add a program, shortcut or web page to the streaming set-up."""
         return streaming.add(ruta, nombre, args)
+
+    def examinar_streaming(self):
+        """
+        Choose a program, shortcut or script for the streaming set-up.
+
+        Returns:
+            str or None: its path; a shortcut stays a shortcut
+        """
+        return windows.pick_file("Add to your streaming set-up", "Programs, shortcuts and scripts",
+                                 "*.exe;*.lnk;*.bat;*.cmd")
 
     def quitar_streaming(self, app_id):
         """Take an entry out of the streaming set-up."""

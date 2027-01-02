@@ -1,3 +1,5 @@
+import struct
+
 import pytest
 
 from modules.boosters import game, rules, streaming
@@ -345,3 +347,69 @@ def test_broken_stored_entries_are_dropped(setup):
     ]})
     apps = streaming.get(config=config)["apps"]
     assert [(a["nombre"], a["activo"], a["args"]) for a in apps] == [("obs64", True, "")]
+
+
+def _shortcut(path, target, unicode=False, id_list=b""):
+    """Write a minimal .lnk file that points to `target`."""
+    flags = 0x2 | (0x1 if id_list else 0)
+    header = struct.pack("<I", 0x4C) + b"\0" * 16 + struct.pack("<I", flags) + b"\0" * 52
+    ids = struct.pack("<H", len(id_list)) + id_list if id_list else b""
+    if unicode:
+        base = target.encode("utf-16-le") + b"\0\0"
+        info = struct.pack("<IIIIIIIII", 0, 0x24, 1, 0, 0, 0, 0, 0x24, 0x24 + len(base)) + base + b"\0\0"
+    else:
+        base = target.encode("cp1252") + b"\0"
+        info = struct.pack("<IIIIIII", 0, 0x1C, 1, 0, 0x1C, 0, 0x1C + len(base)) + base + b"\0"
+    path.write_bytes(header + ids + info)
+    return str(path)
+
+
+@pytest.mark.parametrize("unicode, id_list", [(False, b""), (True, b""), (False, b"\x05\x00abc\x00\x00")])
+def test_shortcut_target(tmp_path, unicode, id_list):
+    link = _shortcut(tmp_path / "OBS.lnk", r"C:\Program Files\obs-studio\bin\64bit\obs64.exe", unicode, id_list)
+    assert streaming.shortcut_target(link) == r"C:\Program Files\obs-studio\bin\64bit\obs64.exe"
+
+
+def test_shortcut_target_of_a_file_that_is_not_a_shortcut(tmp_path):
+    other = tmp_path / "x.lnk"
+    other.write_bytes(b"not a shortcut")
+    assert streaming.shortcut_target(str(other)) is None
+    assert streaming.shortcut_target(str(tmp_path / "gone.lnk")) is None
+
+
+def test_shortcut_keeps_its_own_arguments_and_is_not_opened_twice(setup, tmp_path, monkeypatch):
+    config, exe, opened = setup
+    obs = exe("obs64.exe")
+    link = _shortcut(tmp_path / "OBS camera.lnk", obs)
+    assert streaming.add(link, config=config)["ok"]
+
+    # The program it opens is no longer suggested, and adding it too does not open it twice
+    monkeypatch.setattr(streaming, "KNOWN_APPS", [("OBS Studio", [], ["x"], "")])
+    monkeypatch.setattr(streaming, "find_app", lambda exes, patterns: obs)
+    assert streaming.get(config=config)["suggested"] == []
+    streaming.add(obs, config=config)
+    results = streaming.start(config=config)["results"]
+    assert [r["status"] for r in results] == ["opened", "already"]
+    assert opened == [(link, None)]         # the shortcut itself: Windows applies its arguments and folder
+
+    monkeypatch.setattr(streaming, "running_programs", lambda: {obs.lower()})
+    assert [r["status"] for r in streaming.start(config=config)["results"]] == ["already", "already"]
+
+
+def test_script_runs_from_its_own_folder_and_only_once(setup, tmp_path, monkeypatch):
+    config, _, opened = setup
+    script = tmp_path / "deck_servidor.bat"
+    script.write_text("python server.py")
+    assert streaming.add(str(script), config=config)["ok"]
+    streaming.start(config=config)
+    assert opened == [(str(script), None, str(tmp_path))]
+
+    monkeypatch.setattr(streaming, "running_programs", lambda: {str(script).lower()})
+    assert streaming.start(config=config)["results"][0]["status"] == "already"
+
+
+def test_program_started_by_an_updater_is_not_opened_twice(setup, monkeypatch):
+    config, exe, opened = setup
+    streaming.add(exe("Update.exe"), "Discord", "--processStart Discord.exe", config=config)
+    monkeypatch.setattr(streaming, "running_programs", lambda: {"discord.exe"})
+    assert streaming.start(config=config)["results"][0]["status"] == "already" and opened == []

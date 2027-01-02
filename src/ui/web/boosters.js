@@ -240,8 +240,8 @@ const Boosters = (() => {
 
     async function browse() {
         if (busy) return;
-        const picked = await api().examinar_exe();
-        if (picked) change(() => api().anadir_streaming(picked.ruta, picked.nombre));
+        const picked = await api().examinar_streaming();
+        if (picked) change(() => api().anadir_streaming(picked));
     }
 
     const startStream = () => run(async () => {

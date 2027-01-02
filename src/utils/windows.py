@@ -1,6 +1,6 @@
 """
 Top-level windows of running programs: which ones the user can see, and asking
-them to close the way the X button does.
+them to close the way the X button does. Also the Windows "Open" dialog.
 """
 import ctypes
 
@@ -57,3 +57,49 @@ def ask_to_close(handles):
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     for hwnd in handles:
         user32.PostMessageW(hwnd, _WM_CLOSE, 0, 0)
+
+
+def pick_file(title, label, patterns):
+    """
+    The Windows "Open" dialog. A shortcut is returned as the .lnk file itself,
+    not as the program it points to, so its arguments are kept.
+
+    Args:
+        patterns: like "*.exe;*.lnk"
+
+    Returns:
+        str or None: the chosen path, or None if the user cancelled
+    """
+    from ctypes import wintypes
+
+    class OPENFILENAMEW(ctypes.Structure):
+        _fields_ = [
+            ("lStructSize", wintypes.DWORD), ("hwndOwner", wintypes.HWND), ("hInstance", wintypes.HINSTANCE),
+            ("lpstrFilter", wintypes.LPCWSTR), ("lpstrCustomFilter", wintypes.LPWSTR),
+            ("nMaxCustFilter", wintypes.DWORD), ("nFilterIndex", wintypes.DWORD),
+            ("lpstrFile", wintypes.LPWSTR), ("nMaxFile", wintypes.DWORD),
+            ("lpstrFileTitle", wintypes.LPWSTR), ("nMaxFileTitle", wintypes.DWORD),
+            ("lpstrInitialDir", wintypes.LPCWSTR), ("lpstrTitle", wintypes.LPCWSTR),
+            ("Flags", wintypes.DWORD), ("nFileOffset", wintypes.WORD), ("nFileExtension", wintypes.WORD),
+            ("lpstrDefExt", wintypes.LPCWSTR), ("lCustData", wintypes.LPARAM),
+            ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", wintypes.LPCWSTR),
+            ("pvReserved", ctypes.c_void_p), ("dwReserved", wintypes.DWORD), ("FlagsEx", wintypes.DWORD),
+        ]
+
+    user32 = ctypes.WinDLL("user32")
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    path = ctypes.create_unicode_buffer(32768)
+    dialog = OPENFILENAMEW()
+    dialog.lStructSize = ctypes.sizeof(dialog)
+    dialog.hwndOwner = user32.GetForegroundWindow()     # EZLife's window: the dialog stays on top of it
+    # In a buffer: the filter has null characters inside, which a plain string cannot carry
+    filters = ctypes.create_unicode_buffer(f"{label}\0{patterns}\0")
+    dialog.lpstrFilter = ctypes.cast(filters, wintypes.LPCWSTR)
+    dialog.lpstrFile = ctypes.cast(path, wintypes.LPWSTR)
+    dialog.nMaxFile = len(path)
+    dialog.lpstrTitle = title
+    # OFN_EXPLORER | OFN_NODEREFERENCELINKS | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY
+    dialog.Flags = 0x80000 | 0x100000 | 0x1000 | 0x800 | 0x8 | 0x4
+    if not ctypes.WinDLL("comdlg32").GetOpenFileNameW(ctypes.byref(dialog)):
+        return None
+    return path.value or None

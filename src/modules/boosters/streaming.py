@@ -4,10 +4,11 @@ and opened together.
 
 Stored in config.json under "boosters" > "streaming":
     {"apps": [{"nombre", "ruta", "args", "activo"}]}
-`ruta` is a program (.exe), a shortcut (.lnk) or a web address.
+`ruta` is a program (.exe), a shortcut (.lnk), a script (.bat, .cmd) or a web address.
 """
 import os
 import re
+import struct
 
 import psutil
 
@@ -37,6 +38,8 @@ KNOWN_APPS = [
     ("Spotify", ["Spotify.exe"], [r"%APPDATA%\Spotify\Spotify.exe"], ""),
 ]
 
+FILE_TYPES = (".exe", ".lnk", ".bat", ".cmd")
+_SCRIPTS = (".bat", ".cmd")
 _URL = re.compile(r"^https?://\S+$", re.IGNORECASE)
 
 
@@ -53,7 +56,7 @@ def clean(app):
     if not isinstance(app, dict) or not isinstance(app.get("ruta"), str):
         return None
     ruta = app["ruta"].strip().strip('"')
-    if not is_url(ruta) and not (os.path.isabs(ruta) and ruta.lower().endswith((".exe", ".lnk"))):
+    if not is_url(ruta) and not (os.path.isabs(ruta) and ruta.lower().endswith(FILE_TYPES)):
         return None
     nombre = app.get("nombre")
     if not isinstance(nombre, str) or not nombre.strip():
@@ -86,7 +89,7 @@ def _save(config, apps):
 
 def _state(config, error=""):
     apps = _load(config)
-    chosen = {_id(a["ruta"]) for a in apps}
+    chosen = {_id(a["ruta"]) for a in apps} | {_target(a) for a in apps}
     suggested = []
     for nombre, exes, patterns, args in KNOWN_APPS:
         ruta = find_app(exes, patterns)
@@ -115,7 +118,7 @@ def add(ruta, nombre="", args="", config=None):
     config = config or get_config()
     app = clean({"ruta": ruta, "nombre": nombre, "args": args})
     if app is None:
-        return _state(config, "Write a web address (https://...) or the full path of an .exe or .lnk file")
+        return _state(config, "Write a web address (https://...) or the full path of an .exe, .lnk or .bat file")
     if not is_url(app["ruta"]) and not os.path.isfile(app["ruta"]):
         return _state(config, "That file does not exist")
     apps = _load(config)
@@ -148,29 +151,93 @@ def set_active(app_id, active, config=None):
     return _state(config)
 
 
+def shortcut_target(path):
+    """
+    The program a .lnk shortcut opens, read from the file ([MS-SHLLINK]), or None
+    when it does not say (a shortcut to a Store app, a broken file).
+    """
+    try:
+        with open(path, "rb") as f:
+            data = f.read(1024 * 1024)
+        if struct.unpack_from("<I", data, 0)[0] != 0x4C:
+            return None
+        flags = struct.unpack_from("<I", data, 20)[0]
+        at = 76
+        if flags & 0x1:     # a list of shell ids comes first
+            at += 2 + struct.unpack_from("<H", data, at)[0]
+        if not flags & 0x2:
+            return None
+        header, info_flags, _, base = struct.unpack_from("<IIII", data, at + 4)
+        if not info_flags & 0x1:    # not a file on a local drive
+            return None
+        suffix = struct.unpack_from("<I", data, at + 24)[0]
+        if header >= 0x24:
+            base, suffix = struct.unpack_from("<II", data, at + 28)
+
+            def text(offset):
+                end = at + offset
+                while data[end:end + 2] not in (b"\0\0", b""):
+                    end += 2
+                return data[at + offset:end].decode("utf-16-le")
+        else:
+            def text(offset):
+                raw = data[at + offset:data.index(b"\0", at + offset)]
+                try:
+                    return raw.decode("mbcs")
+                except LookupError:     # not on Windows
+                    return raw.decode("cp1252")
+        return (text(base) + text(suffix)) or None
+    except (OSError, ValueError, struct.error, UnicodeDecodeError):
+        return None
+
+
+def _target(app):
+    """What stays open once the entry is started, lower case: a path, or a program name."""
+    ruta = app["ruta"]
+    started = re.search(r"--processStart\s+\"?([^\"\s]+)", app["args"])
+    if started:                                 # an updater that starts the real program
+        return started.group(1).lower()
+    if ruta.lower().endswith(".lnk"):
+        return (shortcut_target(ruta) or ruta).lower()
+    return ruta.lower()
+
+
 def running_programs():
-    """Paths of the programs open now, lower case."""
+    """
+    What is open now, lower case: the path and the name of every program, and for
+    command windows the scripts they run.
+    """
     found = set()
-    for proc in psutil.process_iter(["exe"]):
-        if proc.info["exe"]:
-            found.add(proc.info["exe"].lower())
+    for proc in psutil.process_iter(["exe", "name"]):
+        if not proc.info["exe"]:
+            continue
+        found.add(proc.info["exe"].lower())
+        found.add((proc.info["name"] or "").lower())
+        if (proc.info["name"] or "").lower() == "cmd.exe":
+            try:
+                line = " ".join(proc.cmdline()).lower()
+            except psutil.Error:
+                continue
+            found.update(script for script in re.findall(r"[a-z]:\\[^\"]*?\.(?:bat|cmd)", line))
     return found
 
 
 def _open(app):
-    if is_url(app["ruta"]):
-        os.startfile(app["ruta"])   # the default browser
-    elif app["ruta"].lower().endswith(".lnk"):
-        launch(app["ruta"], None)   # the shortcut brings its own arguments and folder
+    ruta = app["ruta"]
+    if is_url(ruta):
+        os.startfile(ruta)          # the default browser
+    elif ruta.lower().endswith(".lnk"):
+        launch(ruta, None)          # the shortcut brings its own arguments and folder
     else:
-        # From its own folder: OBS and others do not find their files otherwise
-        launch(app["ruta"], app["args"] or None, os.path.dirname(app["ruta"]))
+        # From its own folder: OBS and scripts do not find their files otherwise.
+        # A script opens its own command window, which stays while it runs.
+        launch(ruta, app["args"] or None, os.path.dirname(ruta))
 
 
 def start(config=None):
     """
-    Open every entry that is switched on, in order. A program that is already
-    open is left as it is.
+    Open every entry that is switched on, in order. What is already open is left
+    as it is, also when two entries open the same program.
 
     Returns:
         dict: {"results": [{"nombre", "status": "opened" | "already" | "failed", "reason"}]}
@@ -181,15 +248,16 @@ def start(config=None):
     for app in _load(config):
         if not app["activo"]:
             continue
+        ruta, target = app["ruta"], _target(app)
         result = {"nombre": app["nombre"], "status": "opened", "reason": ""}
-        # With arguments, the program that stays open is another one (Discord's updater)
-        if not app["args"] and _id(app["ruta"]) in running:
+        if not is_url(ruta) and target in running:
             result["status"] = "already"
-        elif not is_url(app["ruta"]) and not os.path.isfile(app["ruta"]):
+        elif not is_url(ruta) and not os.path.isfile(ruta):
             result.update(status="failed", reason="The file is no longer there")
         else:
             try:
                 _open(app)
+                running.add(target)
             except (ElevationCancelled, OSError) as e:
                 result.update(status="failed", reason=str(e))
         results.append(result)
