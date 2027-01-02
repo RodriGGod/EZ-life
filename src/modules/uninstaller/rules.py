@@ -178,5 +178,6 @@ def present(program, now=None):
         **recommend(program, about["kind"], now),
         "installed": time.strftime("%Y-%m-%d", time.localtime(program["installed"])),
         "last_used_days": days,
+        "steam": bool(program["steam_id"]),
         "removable": bool(program["command"]) and not program["own"] and not program["uninstaller_missing"],
     }

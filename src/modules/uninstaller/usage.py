@@ -105,6 +105,11 @@ def last_opened(program, opened):
     return max(sure + maybe) if sure else None
 
 
+def steam_manifest(folder, app_id):
+    """File where Steam notes that a game is installed. Steam deletes it with the game."""
+    return os.path.join(os.path.dirname(os.path.dirname(folder)), f"appmanifest_{app_id}.acf")
+
+
 def steam_game(folder, app_id):
     """
     What Steam knows about an installed game.
@@ -112,9 +117,8 @@ def steam_game(folder, app_id):
     Returns:
         dict: {"last_used": unix time or None, "size": bytes or None}
     """
-    manifest = os.path.join(folder, "..", "..", f"appmanifest_{app_id}.acf")
     try:
-        with open(manifest, encoding="utf-8", errors="replace") as f:
+        with open(steam_manifest(folder, app_id), encoding="utf-8", errors="replace") as f:
             text = f.read()
     except OSError:
         return {"last_used": None, "size": None}

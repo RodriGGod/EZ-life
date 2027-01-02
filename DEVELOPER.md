@@ -157,6 +157,8 @@ Rules that keep it honest and safe:
 - **The program's own uninstaller does the job**, with its window. EZLife adds no
   silent options. `status()` follows the processes it starts and whether the program
   is still in the Windows list, because many uninstallers exit and leave a copy working.
+  Steam games are different: Steam asks in its own window and stays open afterwards,
+  so what counts there is that Steam deletes the game's `appmanifest_<id>.acf`.
 - **Leftovers** are folders and shortcuts with exactly the program's name
   (`names.py`), in fixed places, and not used by another installed program. Nothing
   is ticked beforehand and everything goes to the Recycle Bin. The registry is not cleaned.
