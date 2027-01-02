@@ -129,13 +129,78 @@ def present_devices(data):
     return sorted(rows.values(), key=lambda r: (order[r["group"]], r["name"].lower()))
 
 
-def present_updates(pending, devices):
+# Advice for each offer, in the order shown. Only "recommended" goes into "update all".
+ADVICE = ["recommended", "maker", "firmware", "unknown", "same", "older"]
+_OLD_YEARS = 3
+
+
+def _version(text):
+    """'5.12.0.38' -> (5, 12, 0, 38); None when it is not a version."""
+    parts = (text or "").strip().split(".")
+    if len(parts) < 2 or not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
+def offered_version(title):
+    """Windows Update has no field for the version: it is the end of the title."""
+    found = re.search(r"(\d+(?:\.\d+){1,3})\s*$", title or "")
+    return found.group(1) if found else ""
+
+
+def _compare(update_version, update_date, device):
+    """'newer', 'same' or 'older' than the driver installed; None when it cannot be told."""
+    new, old = _version(update_version), _version(device["version"])
+    if new and old:
+        return "newer" if new > old else "same" if new == old else "older"
+    if update_date and device["date"]:
+        return "newer" if update_date > device["date"] else "older"
+    return None
+
+
+def advise(update, version, device, group, today):
     """
-    What Windows Update offers, next to what is installed now.
+    Should this offer be installed? Windows Update offers whatever it rates as a
+    better match, and that is not always a newer driver.
 
     Returns:
-        list: [{"id", "title", "group", "maker", "date", "size", "optional",
-                "device", "installed_version", "installed_date", "notes"}]
+        tuple: (advice id from ADVICE, the reason shown)
+    """
+    date = update.get("date")
+    if group == "Firmware":
+        return "firmware", _FIRMWARE_NOTE
+    if not device:
+        return "unknown", "EZLife could not tell which driver it replaces, so it cannot compare them."
+    result = _compare(version, date, device)
+    if result is None:
+        return "unknown", "It has no version or date to compare with the one installed."
+    if result == "same":
+        return "same", ("Same version as the one installed: only the date on it changes. "
+                        "Nothing to gain by installing it.")
+    if result == "older":
+        return "older", "It is older than the one installed. Installing it would be a step back."
+    link = _match(update.get("provider"), _CHIP_MAKERS) or _match(update.get("manufacturer"), _CHIP_MAKERS)
+    if link and date and today and int(today[:4]) - int(date[:4]) >= _OLD_YEARS:
+        return "maker", (f"Newer than yours, but from {date[:4]}: Windows Update keeps an old copy. "
+                         f"{LINKS[link]['name']} publishes current ones on its page; get it there instead.")
+    reason = "Newer than the one installed, and checked by Microsoft for this device."
+    if date and today and int(today[:4]) - int(date[:4]) >= _OLD_YEARS:
+        reason += (f" It is from {date[:4]} because that is the last one made for this part: "
+                   "an old date is normal for hardware that no longer changes.")
+    return "recommended", reason
+
+
+def present_updates(pending, devices, today=None):
+    """
+    What Windows Update offers, next to what is installed now, with advice.
+
+    Args:
+        today: "YYYY-MM-DD"; without it nothing is judged by its age
+
+    Returns:
+        list: [{"id", "title", "group", "maker", "date", "version", "size", "optional",
+                "device", "installed_version", "installed_date", "advice", "reason",
+                "link", "notes"}]
     """
     rows = []
     for update in pending.get("updates") or []:
@@ -145,37 +210,39 @@ def present_updates(pending, devices):
         group = group_of(update.get("device_class"))
         if group == "Other" and device:
             group = device["group"]
+        version = offered_version(update["title"])
+        advice, reason = advise(update, version, device, group, today)
         notes = []
-        if group == "Firmware":
-            notes.append(_FIRMWARE_NOTE)
         if group == "Graphics":
             notes.append("The screen may go black for a few seconds while it installs.")
         if group in ("Network", "Bluetooth"):
             notes.append("The connection may drop for a moment while it installs.")
-        date = update.get("date")
-        if device and date and device["date"] and date <= device["date"]:
-            notes.append("By its date it is not newer than the one installed. Windows offers it "
-                         "because it rates it as a better match for this device.")
+        link = None
+        if advice == "maker":
+            link = _match(update.get("provider"), _CHIP_MAKERS) or _match(update.get("manufacturer"), _CHIP_MAKERS)
         rows.append({
             "id": update["id"], "title": update["title"], "group": group,
             "maker": (update.get("provider") or update.get("manufacturer") or "").strip(),
-            "date": date, "size": int(update.get("size") or 0), "optional": bool(update.get("optional")),
+            "date": update.get("date"), "version": version,
+            "size": int(update.get("size") or 0), "optional": bool(update.get("optional")),
             "device": device["name"] if device else (update.get("model") or ""),
             "installed_version": device["version"] if device else "",
             "installed_date": device["date"] if device else None,
-            "notes": notes,
+            "advice": advice, "reason": reason, "link": link, "notes": notes,
         })
     order = {name: index for index, name in enumerate(GROUP_ORDER)}
-    return sorted(rows, key=lambda r: (order[r["group"]], r["title"].lower()))
+    rank = {name: index for index, name in enumerate(ADVICE)}
+    return sorted(rows, key=lambda r: (rank[r["advice"]], order[r["group"]], r["title"].lower()))
 
 
-def present(data, pending):
+def present(data, pending, today=None):
     """
     Everything the Drivers section shows.
 
     Args:
         data: collectors.installed(), or None before the first scan
         pending: collectors.pending(), or None while Windows Update has not answered
+        today: "YYYY-MM-DD", to judge how old an offer is
 
     Returns:
         dict: {"devices", "updates" (None = not known yet), "pc", "links"}
@@ -185,7 +252,7 @@ def present(data, pending):
     link = pc_link(pc)
     return {
         "devices": devices,
-        "updates": None if pending is None else present_updates(pending, devices),
+        "updates": None if pending is None else present_updates(pending, devices, today),
         "pc": {
             "name": " ".join(filter(None, [(pc.get("manufacturer") or "").strip(), (pc.get("model") or "").strip()])),
             "board": " ".join(filter(None, [(pc.get("board_manufacturer") or "").strip(),

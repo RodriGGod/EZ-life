@@ -186,6 +186,12 @@ Everything is written to `uninstaller.log`.
 - **An old date is not a problem.** A driver is listed as updatable only when
   Windows Update offers one. EZLife cannot see the newest version on a maker's
   page and says so.
+- **An offer is not a recommendation.** Windows Update offers what it rates as a
+  better match, which can be the same version with another date, or an old copy.
+  `rules.advise()` compares each offer with the installed driver (the offered
+  version is the end of the title) and only "recommended" ones are ticked for
+  "Update all". Same or older versions cannot be ticked; firmware and old copies
+  from makers with their own page (`maker`) are left for the user to choose.
 - **Windows Update does the installing.** The administrator copy
   (`--install-drivers`) searches again, takes only the ids that are still offered,
   and leaves what Windows Update reported for each one in

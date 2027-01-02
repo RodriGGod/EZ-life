@@ -106,17 +106,85 @@ def test_update_for_unknown_device_is_still_listed():
     assert update["device"] == "Mystery" and update["installed_version"] == ""
 
 
-def test_update_not_newer_by_date_says_so():
+TODAY = "2027-01-02"
+
+
+def _advice(update, device=None):
+    devices = rules.present_devices({"devices": [device or _device()]})
+    return rules.present_updates({"updates": [update]}, devices, TODAY)[0]
+
+
+@pytest.mark.parametrize("title, version", [
+    ("NVIDIA - Display - 32.0.15.7000", "32.0.15.7000"),
+    ("Advanced Micro Devices, Inc - System - 8/30/2017 12:00:00 AM - 5.12.0.38", "5.12.0.38"),
+    ("Some driver without version", ""), ("Intel - net - 12", ""),
+])
+def test_offered_version_comes_from_the_title(title, version):
+    assert rules.offered_version(title) == version
+
+
+def test_newer_version_is_recommended():
+    row = _advice(_update())
+    assert row["advice"] == "recommended" and row["version"] == "32.0.15.7000"
+
+
+def test_same_version_with_another_date_is_not_recommended():
+    # Rodri's PC: installed 2.0.1.0 (2016), offered 2.0.1.0 dated 2017
+    device = _device("AMD GPIO Controller", device_class="SYSTEM", manufacturer="Advanced Micro Devices, Inc",
+                     provider="Advanced Micro Devices, Inc", version="2.0.1.0", date="2016-03-14")
+    row = _advice(_update(title="Advanced Micro Devices, Inc. - System - 8/29/2017 12:00:00 AM - 2.0.1.0",
+                          provider="Advanced Micro Devices, Inc.", date="2017-08-29"), device)
+    assert row["advice"] == "same" and "Same version" in row["reason"]
+
+
+def test_older_version_is_not_recommended_even_with_a_newer_date():
+    row = _advice(_update(title="NVIDIA - Display - 31.0.1.1", date="2026-12-01"))
+    assert row["advice"] == "older"
+
+
+def test_versions_compare_as_numbers():
+    row = _advice(_update(title="NVIDIA - Display - 32.0.15.10000"))     # 10000 > 6094, not "1" < "6"
+    assert row["advice"] == "recommended"
+
+
+def test_old_offer_from_a_chip_maker_points_to_its_page():
+    # Rodri's PC: 5.12.0.31 (2015) -> 5.12.0.38 (2017), while AMD publishes current chipset drivers
+    device = _device("AMD SMBus", device_class="SYSTEM", manufacturer="Advanced Micro Devices, Inc",
+                     provider="Advanced Micro Devices, Inc", version="5.12.0.31", date="2015-01-18")
+    row = _advice(_update(title="Advanced Micro Devices, Inc - System - 8/30/2017 12:00:00 AM - 5.12.0.38",
+                          provider="Advanced Micro Devices, Inc", date="2017-08-30"), device)
+    assert row["advice"] == "maker" and row["link"] == "amd" and "2017" in row["reason"]
+
+
+def test_old_offer_from_a_maker_without_page_is_still_recommended_and_explained():
+    device = _device("Realtek Audio", device_class="MEDIA", manufacturer="Realtek", provider="Realtek",
+                     version="6.0.1.1", date="2015-01-01")
+    row = _advice(_update(title="Realtek - Media - 6.0.1.8000", provider="Realtek", manufacturer="Realtek",
+                          date="2018-05-05"), device)
+    assert row["advice"] == "recommended" and "2018" in row["reason"] and row["link"] is None
+
+
+def test_no_version_falls_back_to_the_date():
+    assert _advice(_update(title="NVIDIA display driver", date="2026-11-02"))["advice"] == "recommended"
+    assert _advice(_update(title="NVIDIA display driver", date="2026-01-01"))["advice"] == "older"
+    assert _advice(_update(title="NVIDIA display driver", date=None))["advice"] == "unknown"
+
+
+def test_offer_for_an_unknown_device_is_not_recommended():
+    assert _advice(_update(hardware_id="x", model="Mystery"))["advice"] == "unknown"
+
+
+def test_firmware_is_never_in_update_all():
+    row = _advice(_update(device_class="Firmware", hardware_id="x", model=""))
+    assert row["group"] == "Firmware" and row["advice"] == "firmware" and "firmware" in row["reason"]
+
+
+def test_recommended_come_first():
     devices = rules.present_devices({"devices": [_device()]})
-    older = rules.present_updates({"updates": [_update(date="2026-01-01")]}, devices)[0]
-    newer = rules.present_updates({"updates": [_update()]}, devices)[0]
-    assert any("not newer" in note for note in older["notes"])
-    assert not any("not newer" in note for note in newer["notes"])
-
-
-def test_firmware_update_carries_its_warning():
-    update = rules.present_updates({"updates": [_update(device_class="Firmware", hardware_id="x", model="")]}, [])[0]
-    assert update["group"] == "Firmware" and any("firmware" in note for note in update["notes"])
+    rows = rules.present_updates({"updates": [
+        _update(ID_B, title="NVIDIA - Display - 32.0.15.6094"), _update(ID_A),
+    ]}, devices, TODAY)
+    assert [r["advice"] for r in rows] == ["recommended", "same"]
 
 
 def test_updates_are_unknown_until_windows_update_answers():

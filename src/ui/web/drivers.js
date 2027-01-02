@@ -7,8 +7,17 @@ const Drivers = (() => {
         { id: 'hardware', label: 'Hardware' },
         { id: 'windows', label: 'Windows' },
     ];
+    // Qué hacer con cada oferta de Windows Update, en este orden. Solo la primera entra en "update all".
+    const ADVICE = [
+        { id: 'recommended', title: 'Recommended', note: 'Newer than the ones you have and checked by Microsoft for this PC.', pick: true },
+        { id: 'maker', title: 'Better from the maker', note: 'Windows Update only has an old copy of these. The maker has current ones.', pick: true },
+        { id: 'firmware', title: 'Firmware: look first', note: 'Not included in update all. Install one only if you have a problem it fixes.', pick: true },
+        { id: 'unknown', title: 'Could not be compared', note: 'Not included in update all.', pick: true },
+        { id: 'same', title: 'Nothing to gain', note: 'Windows offers them, but you already have that version.' },
+        { id: 'older', title: 'Older than yours', note: 'Not offered for installing: it would be a step back.' },
+    ];
     const DESC = {
-        updates: 'Only from Windows Update and the makers. Nothing is installed unless you confirm it.',
+        updates: 'EZLife compares each offer with what you have and marks only what is worth it. Nothing is installed unless you confirm it.',
         hardware: 'Drivers from the makers of your parts. Open one to see its version and date.',
         windows: 'They come with Windows and are updated with it. Nothing to do here.',
     };
@@ -26,12 +35,15 @@ const Drivers = (() => {
 
     const isBusy = () => scanning || searching || installing;
     const updates = () => (view && view.updates) || [];
+    const recommended = () => updates().filter(u => u.advice === 'recommended');
+    // Al llegar la respuesta de Windows Update queda marcado lo recomendado, y nada más
+    const selectRecommended = () => { selected = new Set(recommended().map(u => u.id)); };
 
     function subtabs() {
         return TABS.map(t => ({
             label: t.label,
             active: t === tab,
-            marked: t.id === 'updates' && updates().length > 0,
+            marked: t.id === 'updates' && recommended().length > 0,
             select: () => { tab = t; },
         }));
     }
@@ -56,6 +68,7 @@ const Drivers = (() => {
         // Windows Update puede tardar minutos: la lista de drivers ya se ve mientras tanto
         try {
             view = await window.pywebview.api.buscar_drivers();
+            selectRecommended();
         } catch (e) {
             searchError = String(e);
         }
@@ -71,8 +84,9 @@ const Drivers = (() => {
             if (installing) return 'Windows Update is installing...';
             if (searching) return 'Asking Windows Update...';
             if (searchError) return 'Windows Update did not answer';
-            const n = updates().length;
-            return n ? n + (n === 1 ? ' update' : ' updates') + ' from Windows Update' : 'Windows Update has no driver updates';
+            const n = recommended().length;
+            if (n) return n + (n === 1 ? ' driver' : ' drivers') + ' to update';
+            return updates().length ? 'Nothing worth updating from Windows Update' : 'Windows Update has no driver updates';
         }
         const n = devicesIn(tab).length;
         return n + (n === 1 ? ' driver' : ' drivers');
@@ -137,8 +151,9 @@ const Drivers = (() => {
     function updateHint(u) {
         const parts = [];
         if (u.installed_version) parts.push('Installed now: ' + u.installed_version + (u.installed_date ? ' (' + u.installed_date + ')' : '') + '.');
-        if (u.date) parts.push('This one is from ' + u.date + '.');
+        if (u.date) parts.push('Offered: ' + (u.version ? u.version + ' (' + u.date + ')' : u.date) + '.');
         if (u.optional) parts.push('Windows lists it as optional.');
+        parts.push(u.group + '.');
         return parts.concat(u.notes).join(' ');
     }
 
@@ -150,7 +165,10 @@ const Drivers = (() => {
                 + 'It can take several minutes. Save your work first: the screen or the connection may cut out for a moment, '
                 + 'and a restart may be needed. To go back, use Roll Back Driver in Device Manager.',
             yes: 'Yes, install (' + chosen.length + ')',
-            items: chosen.map(u => ({ label: u.title, value: u.size ? humanSize(u.size) : '' })),
+            items: chosen.map(u => ({
+                label: u.title + (u.advice === 'recommended' ? '' : '. Not recommended: ' + u.reason),
+                value: u.size ? humanSize(u.size) : '',
+            })),
         });
         if (!yes || isBusy()) return;
         installing = true;
@@ -164,7 +182,7 @@ const Drivers = (() => {
             last = { installed: [], reboot: false, failed: chosen.map(u => ({ label: u.title, reason: String(e) })) };
         }
         installing = false;
-        selected.clear();
+        selectRecommended();    // lo que falló sigue marcado para reintentar
         renderizar();
     }
 
@@ -192,35 +210,47 @@ const Drivers = (() => {
 
         const found = updates();
         if (found.length) {
-            list.appendChild(el('div', 'health-group', 'Windows Update offers'));
-            list.appendChild(el('p', 'un-note', 'Checked by Microsoft for this PC. Nothing is selected: tick what you want to install.'));
             const body = el('div');
             const bar = el('div', 'health-bar');
             const drawBar = () => {
                 const chosen = found.filter(u => selected.has(u.id));
+                const all = recommended();
+                const isAll = all.length > 0 && chosen.length === all.length && chosen.every(u => u.advice === 'recommended');
                 bar.innerHTML = '';
-                const btn = el('button', 'btn-copy-path health-open primary', 'Install' + (chosen.length ? ' (' + chosen.length + ')' : ''));
+                const btn = el('button', 'btn-copy-path health-open primary',
+                    isAll ? 'Update all (' + chosen.length + ')' : 'Install selected' + (chosen.length ? ' (' + chosen.length + ')' : ''));
                 btn.disabled = !chosen.length;
                 btn.onclick = () => install(chosen);
                 bar.appendChild(btn);
             };
-            let group = null;
-            found.forEach(u => {
-                if (u.group !== group) body.appendChild(el('p', 'un-note dr-group', group = u.group));
-                const line = el('label', 'health-item');
-                const chk = el('input');
-                chk.type = 'checkbox';
-                chk.checked = selected.has(u.id);
-                chk.onchange = () => {
-                    if (chk.checked) selected.add(u.id); else selected.delete(u.id);
-                    drawBar();
-                };
-                line.appendChild(chk);
-                const text = el('span', 'health-label', u.title);
-                text.appendChild(el('span', 'health-hint', updateHint(u)));
-                line.appendChild(text);
-                line.appendChild(el('span', 'health-value', u.size ? humanSize(u.size) : ''));
-                body.appendChild(line);
+            if (!recommended().length) {
+                body.appendChild(el('p', 'un-note', 'Windows Update has nothing newer that is worth installing. See below why each offer is left out.'));
+            }
+            ADVICE.forEach(advice => {
+                const group = found.filter(u => u.advice === advice.id);
+                if (!group.length) return;
+                body.appendChild(el('div', 'health-group', advice.title));
+                body.appendChild(el('p', 'un-note', advice.note));
+                group.forEach(u => {
+                    const line = el(advice.pick ? 'label' : 'div', 'health-item');
+                    if (advice.pick) {
+                        const chk = el('input');
+                        chk.type = 'checkbox';
+                        chk.checked = selected.has(u.id);
+                        chk.onchange = () => {
+                            if (chk.checked) selected.add(u.id); else selected.delete(u.id);
+                            drawBar();
+                        };
+                        line.appendChild(chk);
+                    }
+                    const text = el('span', 'health-label', u.title);
+                    text.appendChild(el('span', 'health-hint dr-reason', u.reason));
+                    text.appendChild(el('span', 'health-hint', updateHint(u)));
+                    line.appendChild(text);
+                    if (u.link) line.appendChild(linkButton(u.link));
+                    else line.appendChild(el('span', 'health-value', u.size ? humanSize(u.size) : ''));
+                    body.appendChild(line);
+                });
             });
             drawBar();
             body.appendChild(bar);
