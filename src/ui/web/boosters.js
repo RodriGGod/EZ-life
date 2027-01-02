@@ -1,4 +1,4 @@
-// Sección BOOSTERS. Game: qué hay abierto que no hace falta para jugar, y lo
+// Sección BOOSTERS. Game: decide qué sobra para jugar, lo trae marcado y lo
 // cierra al confirmar. Streaming: el set-up elegido una vez, abierto con un botón.
 const Boosters = (() => {
     const TABS = [
@@ -7,9 +7,8 @@ const Boosters = (() => {
     ];
     // Grupos de Game, en este orden
     const KINDS = [
-        { id: 'close', title: 'Suggested to close', note: 'Already ticked. Untick what you want to keep.' },
-        { id: 'other', title: 'Other open apps', note: 'EZLife does not know if you need them. Tick only what you are sure about.' },
-        { id: 'keep', title: 'Better left open', note: 'Games or your devices often need them.' },
+        { id: 'close', title: 'Will be closed', note: 'Not needed to play. Untick what you want to keep open: EZLife remembers it for next time.' },
+        { id: 'keep', title: 'Left open', note: 'Games, your devices or Windows may need them. Tick one only if you are sure.' },
     ];
     const STREAM_STATUS = { opened: 'Opened', already: 'Already open', failed: 'Not opened' };
 
@@ -62,7 +61,7 @@ const Boosters = (() => {
     const scanGame = () => run(async () => {
         closed = null;
         setGame(await api().escanear_juego());
-        selected = new Set(game.items.filter(i => i.kind === 'close').map(i => i.id));
+        selected = new Set(game.items.filter(i => i.kind === 'close' && !i.kept).map(i => i.id));
     });
 
     function usage(item) {
@@ -75,7 +74,7 @@ const Boosters = (() => {
             title: 'Close ' + chosen.length + (chosen.length === 1 ? ' app?' : ' apps?'),
             text: 'Anything not saved in them can be lost: save your work first. An app that asks you something stays open.',
             yes: 'Yes, close (' + chosen.length + ')',
-            items: chosen.map(i => ({ label: i.name + (i.kind === 'keep' ? ' (better left open)' : ''), value: humanSize(i.memory) })),
+            items: chosen.map(i => ({ label: i.name + (i.kind === 'keep' ? ' (EZLife would leave it open)' : ''), value: humanSize(i.memory) })),
         });
         if (!yes) return;
         run(async () => {
@@ -97,7 +96,7 @@ const Boosters = (() => {
             list.appendChild(box);
         }
         if (!game) {
-            list.appendChild(el('p', 'un-note bo-intro', 'Scan to see what is open, how much memory and processor each app uses, and choose what to close before you play.'));
+            list.appendChild(el('p', 'un-note bo-intro', 'Scan and EZLife works out what each open app is, ticks everything not needed to play and tells you what it leaves open and why. You only untick what you want to keep.'));
             return;
         }
         if (!game.items.length) {
@@ -114,7 +113,7 @@ const Boosters = (() => {
                 bar.appendChild(el('span', '', 'Working...'));
                 return;
             }
-            const btn = el('button', 'btn-copy-path health-open primary', 'Close selected' + (chosen.length ? ' (' + chosen.length + ', ' + humanSize(bytes) + ')' : ''));
+            const btn = el('button', 'btn-copy-path health-open primary', 'Close to play' + (chosen.length ? ' (' + chosen.length + ', ' + humanSize(bytes) + ')' : ''));
             btn.disabled = !chosen.length;
             btn.onclick = closeSelected;
             bar.appendChild(btn);
@@ -139,7 +138,8 @@ const Boosters = (() => {
                 const text = el('span', 'health-label', item.name);
                 text.title = item.exe;
                 text.appendChild(el('span', 'health-hint', item.why
-                    + (item.window ? ' It has a window open.' : ' It runs in the background.')));
+                    + (item.window ? ' It has a window open.' : ' It runs in the background.')
+                    + (item.kept ? ' You chose to keep it open.' : '')));
                 line.appendChild(text);
                 line.appendChild(el('span', 'health-value', usage(item)));
                 list.appendChild(line);
@@ -252,7 +252,8 @@ const Boosters = (() => {
         if (tab.id === 'game') {
             if (busy && !game) return 'Looking at what is open...';
             if (!game) return 'Close what you do not need before playing';
-            return game.items.length + (game.items.length === 1 ? ' app' : ' apps') + ' open. Memory in use: '
+            const n = game.items.filter(i => i.kind === 'close').length;
+            return n + (n === 1 ? ' app' : ' apps') + ' not needed to play. Memory in use: '
                 + humanSize(game.memory.used) + ' of ' + humanSize(game.memory.total);
         }
         const active = stream ? stream.apps.filter(a => a.activo).length : 0;
@@ -267,7 +268,7 @@ const Boosters = (() => {
         const isGame = tab.id === 'game';
         document.getElementById('boHeadline').textContent = headline();
         document.getElementById('boDesc').textContent = isGame
-            ? 'Windows, antivirus and drivers are never listed. Nothing closes unless you confirm it.'
+            ? 'Windows itself, antivirus and drivers are never touched. Nothing closes unless you confirm it.'
             : 'Choose once what you open to stream. One button opens it all; what is already open is left alone.';
         document.getElementById('boAdd').style.display = isGame ? 'none' : '';
         document.querySelectorAll('#boAdd button').forEach(b => { b.disabled = busy; });

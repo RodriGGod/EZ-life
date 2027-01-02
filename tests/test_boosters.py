@@ -32,18 +32,26 @@ def test_company_is_not_read_for_windows_programs():
     assert rules.is_protected(r"C:\Windows\System32\cmd.exe", ME, fail, ME, WINDOWS)
 
 
-@pytest.mark.parametrize("name, kind", [
-    ("chrome.exe", "close"), ("OneDrive.exe", "close"), ("steam.exe", "keep"),
-    ("Discord.exe", "keep"), ("obs64.exe", "keep"), ("unknown.exe", "other"),
+@pytest.mark.parametrize("exe, company, kind", [
+    (r"C:\Program Files\Google\Chrome\Application\chrome.exe", "Google LLC", "close"),
+    (r"C:\Program Files\Microsoft OneDrive\OneDrive.exe", "Microsoft Corporation", "close"),   # known extra
+    (r"C:\Users\me\AppData\Local\Medal\Medal.exe", "Medal B.V.", "close"),
+    (r"C:\Program Files (x86)\Steam\steam.exe", "Valve Corporation", "keep"),
+    (r"C:\Users\me\AppData\Local\Discord\app-1.0\Discord.exe", "Discord Inc.", "keep"),
+    (r"D:\SteamLibrary\steamapps\common\Game\game.exe", "Studio", "keep"),                  # a game
+    (r"C:\Program Files\WindowsApps\Microsoft.Thing\Thing.exe", "Microsoft Corporation", "keep"),   # maybe Windows
+    (r"C:\Apps\Unknown\unknown.exe", "Maker Inc", "close"),                                   # the booster decides
+    (r"C:\Apps\Unknown\unknown.exe", None, "close"),
 ])
-def test_classify(name, kind):
-    found, why = rules.classify(name, "Maker Inc")
+def test_classify(exe, company, kind):
+    found, why = rules.classify(exe, company)
     assert found == kind and why
 
 
-def test_unknown_program_names_its_maker():
-    assert "Maker Inc" in rules.classify("unknown.exe", "Maker Inc")[1]
-    assert "not stated" in rules.classify("unknown.exe", None)[1]
+def test_unknown_program_says_what_is_known_about_it():
+    why = rules.classify(r"C:\Apps\x\x.exe", "Maker Inc", "Photo Tool")[1]
+    assert "Photo Tool" in why and "Maker Inc" in why
+    assert "not stated" in rules.classify(r"C:\Apps\x\x.exe", None)[1]
 
 
 # --- Game booster: grouping ---
@@ -100,12 +108,12 @@ class FakeProc:
 
 
 @pytest.fixture
-def desktop(monkeypatch):
+def desktop(monkeypatch, config):
     """Fake apps: {id: (item, [FakeProc])} with their windows {pid: [handle]}."""
     state = {"apps": {}, "windows": {}}
 
     def add(app_id, *procs, window=True):
-        item = {"id": app_id, "name": app_id.title(), "memory": 100, "kind": "other"}
+        item = {"id": app_id, "name": app_id.title(), "memory": 100, "kind": "keep" if app_id == "game" else "close"}
         state["apps"][app_id] = (item, list(procs))
         if window:
             state["windows"][procs[0].pid] = [procs[0].pid * 10]
@@ -122,11 +130,12 @@ def desktop(monkeypatch):
                 del state["windows"][pid]
             # "prompt": it asks whether to save, and its window stays
 
-    monkeypatch.setattr(game, "_collect", lambda sample=0: [
+    monkeypatch.setattr(game, "get_config", lambda: config)
+    monkeypatch.setattr(game, "_collect", lambda sample=0, config=None: [
         (item, procs) for item, procs in state["apps"].values() if any(p.alive for p in procs)])
     monkeypatch.setattr(game.windows, "visible_windows", lambda: dict(state["windows"]))
     monkeypatch.setattr(game.windows, "ask_to_close", ask)
-    monkeypatch.setattr(game, "scan", lambda: {"memory": {}, "items": []})
+    monkeypatch.setattr(game, "scan", lambda config=None: {"memory": {}, "items": []})
     monkeypatch.setattr(game, "ASK_WAIT", 0)
     monkeypatch.setattr(game, "END_WAIT", 0)
     return add
@@ -157,6 +166,15 @@ def test_close_reports_what_windows_does_not_allow(desktop):
     desktop("admin", FakeProc(1, deny=True), window=False)
     answer = game.close(["admin"])
     assert answer["closed"] == [] and "administrator" in answer["failed"][0]["reason"]
+
+
+def test_close_remembers_what_was_unticked(desktop, config):
+    config.update_booster("game", {"conservar": ["not-open-now", "editor"]})
+    desktop("editor", FakeProc(1))      # kept before, ticked this time
+    desktop("clips", FakeProc(2))       # unticked this time
+    desktop("game", FakeProc(3))        # left open by EZLife: nothing to remember
+    game.close(["editor"])
+    assert game._kept(config) == {"not-open-now", "clips"}
 
 
 # --- Streaming booster ---

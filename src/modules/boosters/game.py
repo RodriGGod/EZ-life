@@ -3,15 +3,18 @@ Game booster: what is open and not needed to play, with what it uses, and
 closing what the user confirmed.
 
 Scanning only reads. Windows, services, security products, driver software and
-EZLife are never listed (`rules.is_protected`). A program is closed the way its
-X button does it; it is only ended by force once it shows no window, so one that
-asks whether to save stays open.
+EZLife are never listed (`rules.is_protected`). The booster decides what to
+close (`rules.classify`) and the user unticks what they want to keep; what they
+untick is remembered in config.json under "boosters" > "game" > "conservar".
+A program is closed the way its X button does it; it is only ended by force once
+it shows no window, so one that asks whether to save stays open.
 """
 import os
 import time
 
 import psutil
 
+from core.config import get_config
 from core.logger import get_logger
 from modules.boosters import rules
 from utils import windows
@@ -21,7 +24,7 @@ _log = get_logger('boosters')
 CPU_SAMPLE = 0.5    # seconds between the two processor readings
 ASK_WAIT = 4.0      # for a program to answer the request to close
 END_WAIT = 3.0
-_ORDER = {"close": 0, "other": 1, "keep": 2}
+_ORDER = {"close": 0, "keep": 1}
 
 
 def read_processes():
@@ -95,8 +98,16 @@ def group(processes, listable):
     return {key: members + helpers.get(key, []) for key, members in roots.items()}
 
 
-def _collect(sample=CPU_SAMPLE):
-    """[(item for the UI, [psutil processes])], suggested first, then by memory."""
+def _kept(config):
+    """Ids of the apps the user chose to keep open, from earlier sessions."""
+    config.load()   # another EZLife process may have saved since
+    stored = config.get_booster("game").get("conservar", [])
+    return {i for i in stored if isinstance(i, str)} if isinstance(stored, list) else set()
+
+
+def _collect(sample=CPU_SAMPLE, config=None):
+    """[(item for the UI, [psutil processes])], what gets closed first, then by memory."""
+    kept = _kept(config or get_config())
     processes = read_processes()
     own = _own_pids()
     me = psutil.Process().username()
@@ -127,7 +138,7 @@ def _collect(sample=CPU_SAMPLE):
     for exe_id, members in groups.items():
         root = members[0]
         company, description = about(root["exe"])
-        kind, why = rules.classify(root["name"], company)
+        kind, why = rules.classify(root["exe"], company, description)
         procs = [p["proc"] for p in members]
         found.append(({
             "id": exe_id,
@@ -135,6 +146,8 @@ def _collect(sample=CPU_SAMPLE):
             "exe": root["exe"],
             "kind": kind,
             "why": why,
+            "company": company or "",
+            "kept": exe_id in kept,     # the user unticked it before
             "memory": sum(_memory(proc) for proc in procs),
             "cpu": round(sum(_cpu(proc) for proc in procs) / cores) if sample else 0,
             "processes": len(procs),
@@ -150,16 +163,27 @@ def _cpu(proc):
         return 0
 
 
-def scan():
+def scan(config=None):
     """
     Returns:
-        dict: {"memory": {"total", "used"} of the PC, "items": what could be closed}
+        dict: {"memory": {"total", "used"} of the PC, "items": what is open.
+               kind "close" is ticked beforehand unless "kept"; "keep" is left open}
     """
     ram = psutil.virtual_memory()
     return {
         "memory": {"total": ram.total, "used": ram.total - ram.available},
-        "items": [item for item, _ in _collect()],
+        "items": [item for item, _ in _collect(config=config)],
     }
+
+
+def remember(items, chosen, config):
+    """
+    Keep the user's choices for next time: what they unticked among the apps to
+    close. Apps that are not open now keep what was chosen before.
+    """
+    listed = {item["id"] for item in items}
+    unticked = {item["id"] for item in items if item["kind"] == "close" and item["id"] not in chosen}
+    config.update_booster("game", {"conservar": sorted((_kept(config) - listed) | unticked)})
 
 
 def _alive(procs):
@@ -178,17 +202,21 @@ def _has_window(procs):
     return any(p.pid in shown for p in _alive(procs))
 
 
-def close(ids):
+def close(ids, config=None):
     """
     Close the apps that the user chose and confirmed. Ids are matched against a
-    fresh listing, so nothing protected can be named.
+    fresh listing, so nothing protected can be named. What was left unticked is
+    remembered.
 
     Returns:
         dict: {"closed": [names], "freed": bytes, "failed": [{"label", "reason"}],
                "memory", "items": as scan()}
     """
+    config = config or get_config()
     wanted = set(ids)
-    targets = [(item, procs) for item, procs in _collect(sample=0) if item["id"] in wanted]
+    found = _collect(sample=0, config=config)
+    remember([item for item, _ in found], wanted, config)
+    targets = [(item, procs) for item, procs in found if item["id"] in wanted]
 
     shown = windows.visible_windows()
     asked = []
@@ -219,4 +247,4 @@ def close(ids):
             freed += item["memory"]
 
     _log.info(f"Game booster: cerrados {closed}; no cerrados {[f['label'] for f in failed]}")
-    return {"closed": closed, "freed": freed, "failed": failed, **scan()}
+    return {"closed": closed, "freed": freed, "failed": failed, **scan(config)}

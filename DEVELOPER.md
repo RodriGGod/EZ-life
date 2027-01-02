@@ -209,9 +209,14 @@ memory and processor each one uses. `close(ids)` closes what the user confirmed.
   program it merely started (git from an editor) is listed apart, so closing one
   thing never ends another whose name was not shown. The exception is a game
   inside its launcher's folder, which is why launchers are "better left open".
-- **Suggested** (`rules.KNOWN`, by exe name) are the only ones ticked beforehand.
-  To teach it a program, add its exe name there with a reason. Unknown programs
-  are listed unticked.
+- **The booster decides** (`rules.classify`), so the user does not have to know
+  what each thing is. In order: a program in `rules.KNOWN` (by exe name, with what
+  it is); a program in a games folder is left open; something from Microsoft that
+  EZLife does not know may be a part of Windows and is left open; anything else is
+  not needed to play. "close" comes ticked; "keep" is listed unticked with the
+  reason. To teach it a program, add its exe name to `KNOWN`.
+- **What the user unticks is remembered** (`boosters.game.conservar` in
+  `config.json`) and comes unticked next time.
 - **Closing** asks the windows to close like the X button does and waits. An app
   that still shows a window (it is asking whether to save) is left open and
   reported. One with no window left (it hid in the tray, or never had one) is

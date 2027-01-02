@@ -1,6 +1,7 @@
 """
-What each running program is to the game booster: never listed, suggested to
-close, better left open, or unknown. Pure tables and functions, no Windows calls.
+What each running program is to the game booster: never listed, closed to play,
+or left open. The booster decides; the user only unticks what they want to keep.
+Pure tables and functions, no Windows calls.
 """
 import os
 import re
@@ -19,44 +20,74 @@ DRIVER_COMPANIES = (
 # EZLife's own programs
 OWN_NAMES = ("controlador.exe", "ezlife_config.exe", "ezlife_browser.exe", "ezlife_open.exe")
 
-_BROWSER = "Web browser. Its tabs keep using memory and processor in the background."
-_SYNC = "File sync. It uses disk and network while you play, and catches up when opened again."
-_WORK = "Work or chat app. Not needed while playing."
-_HELPER = "Background helper. It starts again with its program."
-_LAUNCHER = "Game launcher. Many games need it, and games started from it can close with it."
-_VOICE = "Voice chat. Leave it if you talk while playing."
-_CAPTURE = "Recording or streaming. Leave it if you record or stream."
-_DEVICE = "Software of your mouse, keyboard, headset or lights. Their settings can stop working without it."
-_OVERLAY = "Performance monitor or overlay. Close it only if you do not use it in games."
+# What a program is, by exe name in lower case: (kind, what it is).
+# "close": not needed to play, ticked beforehand. "keep": left open, with the reason.
+def _rows(kind, what, *names):
+    return dict.fromkeys(names, (kind, what))
 
-# By exe name, lower case: (kind, why). "close" is suggested; "keep" is listed unticked.
+
 KNOWN = {
-    **dict.fromkeys(("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
-                     "opera_gx.exe", "vivaldi.exe", "arc.exe", "zen.exe", "librewolf.exe"), ("close", _BROWSER)),
-    **dict.fromkeys(("onedrive.exe", "dropbox.exe", "googledrivefs.exe", "megasync.exe",
-                     "icloudservices.exe", "iclouddrive.exe", "nextcloud.exe", "pcloud.exe"), ("close", _SYNC)),
-    **dict.fromkeys(("teams.exe", "ms-teams.exe", "slack.exe", "zoom.exe", "outlook.exe", "olk.exe",
-                     "winword.exe", "excel.exe", "powerpnt.exe", "onenote.exe", "skype.exe",
-                     "telegram.exe", "whatsapp.exe", "thunderbird.exe", "notion.exe"), ("close", _WORK)),
-    **dict.fromkeys(("creative cloud.exe", "ccxprocess.exe", "adobeipcbroker.exe", "coresync.exe",
-                     "adobe desktop service.exe", "acrotray.exe", "jusched.exe",
-                     "itunes helper.exe", "ituneshelper.exe"), ("close", _HELPER)),
-    **dict.fromkeys(("steam.exe", "epicgameslauncher.exe", "battle.net.exe", "riotclientservices.exe",
-                     "riotclientux.exe", "eadesktop.exe", "origin.exe", "upc.exe", "ubisoftconnect.exe",
-                     "galaxyclient.exe", "xboxpcapp.exe", "gamebar.exe", "rockstar games launcher.exe",
-                     "playnite.desktopapp.exe"), ("keep", _LAUNCHER)),
-    **dict.fromkeys(("discord.exe", "discordptb.exe", "discordcanary.exe", "ts3client_win64.exe",
-                     "teamspeak.exe", "mumble.exe", "guilded.exe"), ("keep", _VOICE)),
-    **dict.fromkeys(("obs64.exe", "obs32.exe", "streamlabs obs.exe", "streamlabs desktop.exe",
-                     "xsplit.core.exe", "streamdeck.exe", "voicemeeter.exe", "voicemeeterpro.exe",
-                     "voicemeeter8.exe", "voicemeeter8x64.exe", "wavelink.exe", "medal.exe",
-                     "streamer.bot.exe", "vtube studio.exe"), ("keep", _CAPTURE)),
-    **dict.fromkeys(("lghub.exe", "lghub_agent.exe", "razer synapse 3.exe", "razerappengine.exe",
-                     "icue.exe", "steelseriesgg.exe", "steelseriesggclient.exe", "armourycrate.exe",
-                     "ngenuity.exe", "wootility.exe", "signalrgb.exe", "openrgb.exe"), ("keep", _DEVICE)),
-    **dict.fromkeys(("msiafterburner.exe", "rtss.exe", "hwinfo64.exe", "fancontrol.exe",
-                     "overwolf.exe", "playnite.fullscreenapp.exe"), ("keep", _OVERLAY)),
+    **_rows("close", "Web browser. Its tabs keep using memory and processor in the background.",
+            "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe",
+            "vivaldi.exe", "arc.exe", "zen.exe", "librewolf.exe"),
+    **_rows("close", "Cloud file sync. It uses disk and network while you play. Untick it to keep syncing.",
+            "onedrive.exe", "dropbox.exe", "googledrivefs.exe", "megasync.exe", "icloudservices.exe",
+            "iclouddrive.exe", "nextcloud.exe", "pcloud.exe"),
+    **_rows("close", "Work, mail or chat app. Not needed to play.",
+            "teams.exe", "ms-teams.exe", "slack.exe", "zoom.exe", "outlook.exe", "olk.exe",
+            "winword.exe", "excel.exe", "powerpnt.exe", "onenote.exe", "skype.exe", "telegram.exe",
+            "whatsapp.exe", "thunderbird.exe", "notion.exe", "hxoutlook.exe", "hxtsr.exe"),
+    **_rows("close", "Background helper of another program (updates, quick start). It starts again when needed.",
+            "creative cloud.exe", "ccxprocess.exe", "adobeipcbroker.exe", "coresync.exe",
+            "adobe desktop service.exe", "acrotray.exe", "jusched.exe", "itunes helper.exe",
+            "ituneshelper.exe", "googleupdate.exe", "googlecrashhandler.exe", "googlecrashhandler64.exe",
+            "microsoftedgeupdate.exe", "officeclicktorun.exe", "update.exe", "squirrel.exe"),
+    **_rows("close", "Music or video player. Untick it to keep listening.",
+            "spotify.exe", "vlc.exe", "itunes.exe", "applemusic.exe", "foobar2000.exe", "aimp.exe"),
+    **_rows("close", "Recording, clips or streaming. It uses processor and graphics. Untick it if you record or stream.",
+            "obs64.exe", "obs32.exe", "streamlabs obs.exe", "streamlabs desktop.exe", "xsplit.core.exe",
+            "medal.exe", "medalencoder.exe", "streamer.bot.exe", "vtube studio.exe", "outplayed.exe",
+            "overwolf.exe", "overwolfbrowser.exe"),
+    **_rows("close", "Streaming control and sound mixing. Untick it if you use it while playing.",
+            "streamdeck.exe", "wavelink.exe"),
+    **_rows("close", "Extra of Windows made by Microsoft (phone link, widgets, assistant, store). Windows works without it.",
+            "phoneexperiencehost.exe", "yourphone.exe", "widgets.exe", "widgetservice.exe", "copilot.exe",
+            "cortana.exe", "winstore.app.exe", "microsoft.photos.exe", "photos.exe", "msteams.exe",
+            "microsoft.media.player.exe", "crossdeviceservice.exe", "crossdeviceresume.exe",
+            "gamebar.exe", "gamebarftserver.exe", "xboxpcapp.exe", "xboxpcappft.exe", "msn.exe"),
+    **_rows("close", "Code editor or developer tool. Not needed to play.",
+            "code.exe", "cursor.exe", "devenv.exe", "idea64.exe", "pycharm64.exe", "webstorm64.exe",
+            "rider64.exe", "sublime_text.exe", "notepad++.exe", "node.exe", "docker desktop.exe",
+            "com.docker.backend.exe", "windowsterminal.exe", "claude.exe", "unity hub.exe", "unity.exe"),
+
+    **_rows("keep", "Game launcher. Many games need it open, and games started from it can close with it.",
+            "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "battle.net.exe",
+            "riotclientservices.exe", "riotclientux.exe", "eadesktop.exe", "origin.exe", "upc.exe",
+            "ubisoftconnect.exe", "galaxyclient.exe", "rockstar games launcher.exe",
+            "playnite.desktopapp.exe", "playnite.fullscreenapp.exe"),
+    **_rows("keep", "Anti-cheat. Games that use it do not start, or kick you out, without it.",
+            "vgtray.exe", "easyanticheat.exe", "easyanticheat_eos.exe", "beservice.exe", "faceit.exe"),
+    **_rows("keep", "Voice chat. Left open in case you talk while playing; tick it if you play alone.",
+            "discord.exe", "discordptb.exe", "discordcanary.exe", "ts3client_win64.exe", "teamspeak.exe",
+            "mumble.exe", "guilded.exe"),
+    **_rows("keep", "Software of your mouse, keyboard, headset or lights. Their settings can stop working without it.",
+            "lghub.exe", "lghub_agent.exe", "lghub_system_tray.exe", "razer synapse 3.exe",
+            "razerappengine.exe", "razer central.exe", "icue.exe", "steelseriesgg.exe",
+            "steelseriesggclient.exe", "steelseriesengine.exe", "armourycrate.exe", "ngenuity.exe",
+            "wootility.exe", "signalrgb.exe", "openrgb.exe"),
+    **_rows("keep", "Sound mixer. Your sound can stop without it.",
+            "voicemeeter.exe", "voicemeeterpro.exe", "voicemeeter8.exe", "voicemeeter8x64.exe",
+            "sonar.exe", "equalizerapo.exe"),
+    **_rows("keep", "Fan, temperature or graphics card control. Closing it can undo your fan or overclock settings.",
+            "msiafterburner.exe", "rtss.exe", "hwinfo64.exe", "fancontrol.exe"),
+    **_rows("keep", "Web engine that shows the windows of other apps. It closes with the app that uses it.",
+            "msedgewebview2.exe"),
 }
+
+# A program inside one of these folders is taken for a game
+GAME_FOLDERS = ("\\steamapps\\", "\\epic games\\", "\\riot games\\", "\\xboxgames\\", "\\ea games\\",
+                "\\ubisoft game launcher\\games\\", "\\gog galaxy\\games\\", "\\gog games\\",
+                "\\battle.net\\games\\", "\\games\\", "\\juegos\\")
 
 
 def _matches(company, names):
@@ -86,13 +117,23 @@ def is_protected(exe, user, company_of, current_user, windows_dir):
     return _matches(company, SECURITY_COMPANIES) or _matches(company, DRIVER_COMPANIES)
 
 
-def classify(exe_name, company):
+def classify(exe, company, description=None):
     """
+    Decide for the user, in this order: a program EZLife knows; a game; something
+    from Microsoft that EZLife does not know (it may be part of Windows, so it is
+    left alone); anything else is not needed to play.
+
     Returns:
-        (kind, why): kind is "close" (suggested), "keep" (better left open) or "other"
+        (kind, what): kind is "close" (ticked beforehand) or "keep" (left open);
+                      what says what the program is and why
     """
-    known = KNOWN.get(exe_name.lower())
+    path = exe.replace("/", "\\").lower()
+    known = KNOWN.get(path.rpartition("\\")[2])
     if known:
         return known
-    maker = "Made by " + company + "." if company else "Its maker is not stated."
-    return "other", "EZLife does not know this one. " + maker + " Close it only if you know you do not need it."
+    if any(folder in path for folder in GAME_FOLDERS):
+        return "keep", "It is in a games folder, so it looks like a game or part of one."
+    if _matches(company, ("microsoft",)):
+        return "keep", "Made by Microsoft and not known to EZLife. It may be a part of Windows, so it is left alone."
+    about = (description + ". " if description else "") + ("Made by " + company + "." if company else "Its maker is not stated.")
+    return "close", about + " Nothing known to be needed to play."
