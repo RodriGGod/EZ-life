@@ -21,7 +21,7 @@ class ElevationCancelled(Exception):
     """The user said no to the Windows administrator prompt."""
 
 
-def _shell_execute(file, params, verb=None, show=_SW_SHOWNORMAL):
+def _shell_execute(file, params, verb=None, show=_SW_SHOWNORMAL, directory=None):
     """Start a program and return its process handle (None if Windows gives none)."""
     from ctypes import wintypes
 
@@ -42,6 +42,7 @@ def _shell_execute(file, params, verb=None, show=_SW_SHOWNORMAL):
     info.lpVerb = verb
     info.lpFile = file
     info.lpParameters = params
+    info.lpDirectory = directory
     info.nShow = show
 
     shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -74,10 +75,10 @@ def run_self_elevated(args):
     kernel32.CloseHandle(process)
 
 
-def launch(file, params):
+def launch(file, params, directory=None):
     """
-    Start another program with its own window. Windows asks for administrator
-    permission by itself when that program needs it.
+    Start another program with its own window, in `directory` if given. Windows
+    asks for administrator permission by itself when that program needs it.
 
     Returns:
         int or None: its process id
@@ -89,7 +90,7 @@ def launch(file, params):
     if bundle:
         kernel32.SetDllDirectoryW(None)   # PyInstaller's DLL folder would be inherited
     try:
-        process = _shell_execute(file, params)
+        process = _shell_execute(file, params, directory=directory)
     finally:
         if bundle:
             kernel32.SetDllDirectoryW(bundle)

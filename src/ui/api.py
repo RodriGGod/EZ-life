@@ -15,7 +15,9 @@ from core.paths import get_executable_path
 from modules.categories import CATEGORIES, get_category
 from modules.detector import detect_targets
 from modules import drivers, health, uninstaller
+from modules.boosters import game, streaming
 from ui.validation import build_updates
+from utils import windows
 from utils.process import restart_process
 
 _log = get_logger('config')
@@ -238,6 +240,60 @@ class ConfigAPI:
             "optional": "ms-settings:windowsupdate-optionalupdates",
             "devices": "devmgmt.msc",
         }[page])
+
+    def escanear_juego(self):
+        """Apps open now that could be closed to play. Read only."""
+        return game.scan()
+
+    def elegir_juego(self, app_id, ticked):
+        """Remember that the user ticked or unticked an app of the game booster."""
+        return game.set_choice(app_id, ticked)
+
+    def cerrar_para_jugar(self, ids):
+        """Close the apps that the user selected and confirmed."""
+        return game.close(ids)
+
+    def get_streaming(self):
+        """The streaming set-up and the streaming apps found on this PC."""
+        return streaming.get()
+
+    def anadir_streaming(self, ruta, nombre="", args=""):
+        """Add a program, shortcut or web page to the streaming set-up."""
+        return streaming.add(ruta, nombre, args)
+
+    def examinar_streaming(self):
+        """
+        Choose a program, shortcut or script for the streaming set-up.
+
+        Returns:
+            str or None: its path; a shortcut stays a shortcut
+        """
+        return windows.pick_file("Add to your streaming set-up", "Programs, shortcuts and scripts",
+                                 "*.exe;*.lnk;*.bat;*.cmd")
+
+    def quitar_streaming(self, app_id):
+        """Take an entry out of the streaming set-up."""
+        return streaming.remove(app_id)
+
+    def activar_streaming(self, app_id, active):
+        """Switch an entry of the streaming set-up on or off."""
+        return streaming.set_active(app_id, active)
+
+    def cerrar_con_streaming(self, app_id, closes):
+        """Choose whether "Close set-up" closes an entry of the streaming set-up."""
+        return streaming.set_closes(app_id, closes)
+
+    def usar_acceso_streaming(self, app_id):
+        """Swap a program of the set-up for the desktop shortcut that opens it with options."""
+        return streaming.use_shortcut(app_id)
+
+    def cerrar_streaming(self):
+        """Close what the user confirmed: the set-up entries marked to close."""
+        return streaming.stop()
+
+    def iniciar_streaming(self):
+        """Open everything that is switched on in the streaming set-up."""
+        return streaming.start()
 
     def toggle_autostart(self, enable):
         """
