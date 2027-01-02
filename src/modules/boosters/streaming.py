@@ -90,11 +90,17 @@ def _save(config, apps):
 def _state(config, error=""):
     apps = _load(config)
     chosen = {_id(a["ruta"]) for a in apps} | {_target(a) for a in apps}
+    shortcuts = desktop_shortcuts()
     suggested = []
     for nombre, exes, patterns, args in KNOWN_APPS:
         ruta = find_app(exes, patterns)
-        if ruta and _id(ruta) not in chosen:
-            suggested.append({"nombre": nombre, "ruta": ruta, "args": args})
+        if not ruta or _id(ruta) in chosen:
+            continue
+        # The user's own shortcut wins: it may carry arguments the program needs
+        link = shortcuts.get(_id(ruta))
+        if link and _id(link) in chosen:
+            continue
+        suggested.append({"nombre": nombre, "ruta": link or ruta, "args": "" if link else args})
     return {
         "ok": not error,
         "error": error,
@@ -189,6 +195,29 @@ def shortcut_target(path):
         return (text(base) + text(suffix)) or None
     except (OSError, ValueError, struct.error, UnicodeDecodeError):
         return None
+
+
+def desktop_folders():
+    """The user's desktop and the one shared by all users: Windows shows both as one."""
+    places = [("USERPROFILE", "Desktop"), ("OneDrive", "Desktop"), ("OneDriveConsumer", "Desktop"),
+              ("PUBLIC", "Desktop")]
+    return [os.path.join(os.environ[name], folder) for name, folder in places if os.environ.get(name)]
+
+
+def desktop_shortcuts():
+    """{program path, lower case: its shortcut on the desktop}. The user's own desktop first."""
+    found = {}
+    for folder in desktop_folders():
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in names:
+            if name.lower().endswith(".lnk"):
+                target = shortcut_target(os.path.join(folder, name))
+                if target:
+                    found.setdefault(target.lower(), os.path.join(folder, name))
+    return found
 
 
 def _target(app):

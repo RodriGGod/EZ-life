@@ -253,6 +253,7 @@ def setup(config, exe, monkeypatch):
     monkeypatch.setattr(streaming, "launch", lambda *args: opened.append(args))
     monkeypatch.setattr(streaming.os, "startfile", lambda url: opened.append((url,)), raising=False)
     monkeypatch.setattr(streaming, "running_programs", lambda: set())
+    monkeypatch.setattr(streaming, "desktop_folders", lambda: [])
     return config, exe, opened
 
 
@@ -413,3 +414,29 @@ def test_program_started_by_an_updater_is_not_opened_twice(setup, monkeypatch):
     streaming.add(exe("Update.exe"), "Discord", "--processStart Discord.exe", config=config)
     monkeypatch.setattr(streaming, "running_programs", lambda: {"discord.exe"})
     assert streaming.start(config=config)["results"][0]["status"] == "already" and opened == []
+
+
+def test_desktop_shortcut_is_suggested_instead_of_the_program(setup, tmp_path, monkeypatch):
+    config, exe, opened = setup
+    obs = exe("obs64.exe")
+    public = tmp_path / "Public" / "Desktop"
+    public.mkdir(parents=True)
+    link = _shortcut(public / "OBS Studio.lnk", obs)
+    (public / "notes.txt").write_text("x")
+    monkeypatch.setattr(streaming, "desktop_folders", lambda: [str(tmp_path / "missing"), str(public)])
+    monkeypatch.setattr(streaming, "KNOWN_APPS", [("OBS Studio", [], ["x"], "")])
+    monkeypatch.setattr(streaming, "find_app", lambda exes, patterns: obs)
+
+    suggestion = streaming.get(config=config)["suggested"][0]
+    assert suggestion == {"nombre": "OBS Studio", "ruta": link, "args": ""}
+    state = streaming.add(suggestion["ruta"], suggestion["nombre"], config=config)
+    assert state["ok"] and state["suggested"] == []
+    streaming.start(config=config)
+    assert opened == [(link, None)]
+
+
+def test_add_takes_a_path_copied_with_quotes(setup):
+    config, exe, _ = setup
+    obs = exe("obs64.exe")
+    state = streaming.add(' "' + obs + '" ', config=config)
+    assert state["ok"] and state["apps"][0]["ruta"] == obs
