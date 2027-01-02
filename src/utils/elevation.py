@@ -14,6 +14,7 @@ _SW_HIDE = 0
 _SW_SHOWNORMAL = 1
 _ERROR_CANCELLED = 1223
 _INFINITE = 0xFFFFFFFF
+_ASFW_ANY = 0xFFFFFFFF
 
 
 class ElevationCancelled(Exception):
@@ -82,6 +83,8 @@ def launch(file, params, directory=None):
     Returns:
         int or None: its process id
     """
+    # Let its window come to the front, also when it belongs to a program already open
+    ctypes.windll.user32.AllowSetForegroundWindow(_ASFW_ANY)
     kernel32 = _kernel32()
     bundle = getattr(sys, "_MEIPASS", None)
     if bundle:

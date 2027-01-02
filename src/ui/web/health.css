@@ -444,6 +444,10 @@ input[type="text"].un-search {
     color: #fff;
 }
 
+.un-current .health-open + .health-open {
+    margin-left: 8px;
+}
+
 /* --- DRIVERS --- */
 .health-bar.dr-more {
     position: static;

@@ -166,6 +166,7 @@ def test_unused_needs_a_date_and_an_old_installation():
 def test_broken_and_own():
     assert _advice(folder="C:\\App", folder_missing=True, uninstaller_missing=True) == "broken"
     assert _advice(folder="C:\\App", folder_missing=True) is None
+    assert _advice(folder="C:\\App", folder_missing=True, steam_id="1") == "broken"     # Steam's .exe is always there
     own = rules.present(_program("EZLife Tool", own=True, last_used=NOW - 900 * DAY), NOW)
     assert not own["removable"] and own["advice"] is None
 
@@ -256,6 +257,29 @@ def test_start_rejects_unknown_ids(monkeypatch):
     monkeypatch.setattr(uninstaller, "launch", lambda *a: pytest.fail("must not start anything"))
     assert not uninstaller.start("user|Other")["ok"]
     assert not uninstaller.start("user|App")["ok"]
+
+
+def test_steam_game_ends_when_its_manifest_goes(tmp_path, monkeypatch):
+    """Steam stays open, and the entry in Windows may stay too: neither must keep EZLife waiting."""
+    game = tmp_path / "steamapps" / "common" / "Monster Hunter World"
+    game.mkdir(parents=True)
+    manifest = tmp_path / "steamapps" / "appmanifest_582010.acf"
+    manifest.write_text("")
+    program = _program("Monster Hunter: World", steam_id="582010", folder=str(game))
+    monkeypatch.setattr(programs, "list_programs", lambda: [program])
+    monkeypatch.setattr(programs, "is_installed", lambda program_id: True)
+    monkeypatch.setattr(uninstaller, "launch", lambda *a: os.getpid())      # a process that does not end
+
+    assert uninstaller.start(program["id"])["ok"]
+    assert uninstaller.status() == {"running": False, "installed": True}
+    assert uninstaller.list_leftovers() == []
+    manifest.unlink()
+    assert uninstaller.status() == {"running": False, "installed": False}
+
+
+def test_steam_game_without_location_does_not_take_steams_folder(windows_env):
+    steam = (r"D:\Steam\steam.exe", "steam://uninstall/1")
+    assert programs.program_folder({"DisplayIcon": r"D:\Steam\steam\games\a.ico"}, steam, "1") is None
 
 
 # --- The real thing ---

@@ -5,17 +5,18 @@ and then shows what it left behind.
 
 One program at a time: uninstallers show their own windows and questions.
 """
+import os
 import time
 
 import psutil
 
 from core.logger import get_logger
-from modules.uninstaller import leftovers, programs, rules
+from modules.uninstaller import leftovers, programs, rules, usage
 from utils.elevation import ElevationCancelled, launch
 
 _log = get_logger('uninstaller')
 
-# The program being uninstalled, or the last one: {"program", "pids", "started"}
+# The program being uninstalled, or the last one: {"program", "pids", "started", "manifest"}
 _current = None
 
 
@@ -44,7 +45,15 @@ def start(program_id):
         _log.warning(f"No se pudo desinstalar {program['name']}: {e}")
         return {"ok": False, "error": str(e)}
     _log.info(f"Desinstalador abierto: {program['name']} {program['version']} {program['command']}")
-    _current = {"program": program, "pids": {pid} if pid else set(), "started": time.time()}
+    manifest = None
+    if program["steam_id"]:
+        # What was started is Steam itself, which stays open afterwards: it says nothing
+        pid = None
+        manifest = program["folder"] and usage.steam_manifest(program["folder"], program["steam_id"])
+    _current = {
+        "program": program, "pids": {pid} if pid else set(), "started": time.time(),
+        "manifest": manifest if manifest and os.path.exists(manifest) else None,
+    }
     return {"ok": True, "error": ""}
 
 
@@ -65,19 +74,26 @@ def _is_running(current):
     return bool(alive)
 
 
+def _is_installed(current):
+    """A Steam game is gone when Steam deletes its manifest, even if its entry in Windows stays."""
+    if current["manifest"] and not os.path.exists(current["manifest"]):
+        return False
+    return programs.is_installed(current["program"]["id"])
+
+
 def status():
     """
     Returns:
-        dict: {"running": its uninstaller is open, "installed": still in Windows' list}
+        dict: {"running": its uninstaller is open, "installed": still there}
     """
-    return {"running": _is_running(_current), "installed": programs.is_installed(_current["program"]["id"])}
+    return {"running": _is_running(_current), "installed": _is_installed(_current)}
 
 
 def list_leftovers():
     """What the last uninstalled program left. Empty while it is still installed."""
     program = _current["program"]
     # Drivers and shared libraries: what stays is probably in use by something else
-    if programs.is_installed(program["id"]) or rules.describe(program)["kind"] == "system":
+    if _is_installed(_current) or rules.describe(program)["kind"] == "system":
         return []
     return leftovers.collect(program)
 
