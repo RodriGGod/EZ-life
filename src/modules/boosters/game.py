@@ -4,8 +4,9 @@ closing what the user confirmed.
 
 Scanning only reads. Windows, services, security products, driver software and
 EZLife are never listed (`rules.is_protected`). The booster decides what to
-close (`rules.classify`) and the user unticks what they want to keep; what they
-untick is remembered in config.json under "boosters" > "game" > "conservar".
+close (`rules.classify`) and the user unticks what they want to keep; each tick
+they change is remembered in config.json under "boosters" > "game" > "elecciones".
+What is needed for something to work is shown but can never be closed from here.
 A program is closed the way its X button does it; it is only ended by force once
 it shows no window, so one that asks whether to save stays open.
 """
@@ -24,7 +25,7 @@ _log = get_logger('boosters')
 CPU_SAMPLE = 0.5    # seconds between the two processor readings
 ASK_WAIT = 4.0      # for a program to answer the request to close
 END_WAIT = 3.0
-_ORDER = {"close": 0, "keep": 1}
+_ORDER = {"close": 0, "optional": 1, "keep": 2}
 
 
 def read_processes():
@@ -98,16 +99,24 @@ def group(processes, listable):
     return {key: members + helpers.get(key, []) for key, members in roots.items()}
 
 
-def _kept(config):
-    """Ids of the apps the user chose to keep open, from earlier sessions."""
+def _choices(config):
+    """{app id: ticked} for the apps whose tick the user changed, from earlier sessions."""
     config.load()   # another EZLife process may have saved since
-    stored = config.get_booster("game").get("conservar", [])
-    return {i for i in stored if isinstance(i, str)} if isinstance(stored, list) else set()
+    stored = config.get_booster("game").get("elecciones", {})
+    if not isinstance(stored, dict):
+        return {}
+    return {app_id: ticked for app_id, ticked in stored.items() if isinstance(ticked, bool)}
+
+
+def set_choice(app_id, ticked, config=None):
+    """Remember that the user ticked or unticked an app, for next time."""
+    config = config or get_config()
+    return config.update_booster("game", {"elecciones": {**_choices(config), app_id: bool(ticked)}})
 
 
 def _collect(sample=CPU_SAMPLE, config=None):
     """[(item for the UI, [psutil processes])], what gets closed first, then by memory."""
-    kept = _kept(config or get_config())
+    choices = _choices(config or get_config())
     processes = read_processes()
     own = _own_pids()
     me = psutil.Process().username()
@@ -138,20 +147,27 @@ def _collect(sample=CPU_SAMPLE, config=None):
     for exe_id, members in groups.items():
         root = members[0]
         company, description = about(root["exe"])
-        kind, why = rules.classify(root["exe"], company, description)
         procs = [p["proc"] for p in members]
+        memory = sum(_memory(proc) for proc in procs)
+        cpu = round(sum(_cpu(proc) for proc in procs) / cores) if sample else 0
+        window = any(p["pid"] in shown for p in members)
+        # Without a processor reading (when closing), "uses almost nothing" cannot be told
+        kind, category, why = rules.classify(
+            root["exe"], company, description, memory if sample else rules.SMALL_MEMORY, cpu, window)
         found.append(({
             "id": exe_id,
             "name": description or os.path.splitext(root["name"])[0],
             "exe": root["exe"],
             "kind": kind,
+            "category": category,
             "why": why,
             "company": company or "",
-            "kept": exe_id in kept,     # the user unticked it before
-            "memory": sum(_memory(proc) for proc in procs),
-            "cpu": round(sum(_cpu(proc) for proc in procs) / cores) if sample else 0,
+            # The user's own choice wins over what EZLife would tick
+            "ticked": kind != "keep" and choices.get(exe_id, kind == "close"),
+            "memory": memory,
+            "cpu": cpu,
             "processes": len(procs),
-            "window": any(p["pid"] in shown for p in members),
+            "window": window,
         }, procs))
     return sorted(found, key=lambda f: (_ORDER[f[0]["kind"]], -f[0]["memory"], f[0]["name"].lower()))
 
@@ -167,23 +183,13 @@ def scan(config=None):
     """
     Returns:
         dict: {"memory": {"total", "used"} of the PC, "items": what is open.
-               kind "close" is ticked beforehand unless "kept"; "keep" is left open}
+               "ticked" says what comes ticked; kind "keep" cannot be closed}
     """
     ram = psutil.virtual_memory()
     return {
         "memory": {"total": ram.total, "used": ram.total - ram.available},
         "items": [item for item, _ in _collect(config=config)],
     }
-
-
-def remember(items, chosen, config):
-    """
-    Keep the user's choices for next time: what they unticked among the apps to
-    close. Apps that are not open now keep what was chosen before.
-    """
-    listed = {item["id"] for item in items}
-    unticked = {item["id"] for item in items if item["kind"] == "close" and item["id"] not in chosen}
-    config.update_booster("game", {"conservar": sorted((_kept(config) - listed) | unticked)})
 
 
 def _alive(procs):
@@ -205,8 +211,7 @@ def _has_window(procs):
 def close(ids, config=None):
     """
     Close the apps that the user chose and confirmed. Ids are matched against a
-    fresh listing, so nothing protected can be named. What was left unticked is
-    remembered.
+    fresh listing, so nothing protected or needed can be named.
 
     Returns:
         dict: {"closed": [names], "freed": bytes, "failed": [{"label", "reason"}],
@@ -215,8 +220,7 @@ def close(ids, config=None):
     config = config or get_config()
     wanted = set(ids)
     found = _collect(sample=0, config=config)
-    remember([item for item, _ in found], wanted, config)
-    targets = [(item, procs) for item, procs in found if item["id"] in wanted]
+    targets = [(item, procs) for item, procs in found if item["id"] in wanted and item["kind"] != "keep"]
 
     shown = windows.visible_windows()
     asked = []

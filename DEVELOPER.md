@@ -218,13 +218,18 @@ memory and processor each one uses. `close(ids)` closes what the user confirmed.
   thing never ends another whose name was not shown. The exception is a game
   inside its launcher's folder, which is why launchers are "better left open".
 - **The booster decides** (`rules.classify`), so the user does not have to know
-  what each thing is. In order: a program in `rules.KNOWN` (by exe name, with what
-  it is); a program in a games folder is left open; something from Microsoft that
-  EZLife does not know may be a part of Windows and is left open; anything else is
-  not needed to play. "close" comes ticked; "keep" is listed unticked with the
-  reason. To teach it a program, add its exe name to `KNOWN`.
-- **What the user unticks is remembered** (`boosters.game.conservar` in
-  `config.json`) and comes unticked next time.
+  what each thing is. Three kinds: "close" (not needed to play, ticked),
+  "optional" (game launchers, voice chat, games: closable, not ticked) and "keep"
+  (something needs it: shown with the reason, with no tick box, and `close()`
+  refuses it). In order: a program in `rules.KNOWN` (by exe name); a program in a
+  games folder; software of a PC or device maker (`DEVICE_COMPANIES`: fans,
+  lights, microphone...) is "keep"; something from Microsoft that EZLife does not
+  know may be a part of Windows, "keep"; an unknown background program that uses
+  almost nothing is "keep" (closing it would not help); anything else is "close".
+  To teach it a program, add its exe name to `KNOWN`.
+- **Each tick the user changes is remembered** at once (`boosters.game.elecciones`
+  in `config.json`, `{app id: ticked}`) and wins over the default next time.
+- The UI folds the apps by category, with one tick box for the whole group.
 - **Closing** asks the windows to close like the X button does and waits. An app
   that still shows a window (it is asking whether to save) is left open and
   reported. One with no window left (it hid in the tray, or never had one) is

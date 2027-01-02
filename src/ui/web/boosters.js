@@ -5,11 +5,6 @@ const Boosters = (() => {
         { id: 'game', label: 'Game' },
         { id: 'streaming', label: 'Streaming' },
     ];
-    // Grupos de Game, en este orden
-    const KINDS = [
-        { id: 'close', title: 'Will be closed', note: 'Not needed to play. Untick what you want to keep open: EZLife remembers it for next time.' },
-        { id: 'keep', title: 'Left open', note: 'Games, your devices or Windows may need them. Tick one only if you are sure.' },
-    ];
     const STREAM_STATUS = { opened: 'Opened', already: 'Already open', failed: 'Not opened' };
 
     let tab = TABS[0];
@@ -19,6 +14,7 @@ const Boosters = (() => {
     let game = null;            // null = todavía sin escanear; {memory, items}
     let selected = new Set();
     let closed = null;          // resultado del último cierre: {closed, freed, failed}
+    const openGroups = new Set();   // grupos desplegados
 
     let stream = null;          // {apps, suggested}
     let streamNote = '';        // por qué no se añadió lo último
@@ -61,7 +57,7 @@ const Boosters = (() => {
     const scanGame = () => run(async () => {
         closed = null;
         setGame(await api().escanear_juego());
-        selected = new Set(game.items.filter(i => i.kind === 'close' && !i.kept).map(i => i.id));
+        selected = new Set(game.items.filter(i => i.ticked).map(i => i.id));
     });
 
     function usage(item) {
@@ -74,7 +70,7 @@ const Boosters = (() => {
             title: 'Close ' + chosen.length + (chosen.length === 1 ? ' app?' : ' apps?'),
             text: 'Anything not saved in them can be lost: save your work first. An app that asks you something stays open.',
             yes: 'Yes, close (' + chosen.length + ')',
-            items: chosen.map(i => ({ label: i.name + (i.kind === 'keep' ? ' (EZLife would leave it open)' : ''), value: humanSize(i.memory) })),
+            items: chosen.map(i => ({ label: i.name, value: humanSize(i.memory) })),
         });
         if (!yes) return;
         run(async () => {
@@ -96,7 +92,7 @@ const Boosters = (() => {
             list.appendChild(box);
         }
         if (!game) {
-            list.appendChild(el('p', 'un-note bo-intro', 'Scan and EZLife works out what each open app is, ticks everything not needed to play and tells you what it leaves open and why. You only untick what you want to keep.'));
+            list.appendChild(el('p', 'un-note bo-intro', 'Scan and EZLife works out what each open app is, ticks everything not needed to play and shows what has to stay open. You only untick what you want to keep, and it is remembered.'));
             return;
         }
         if (!game.items.length) {
@@ -105,6 +101,7 @@ const Boosters = (() => {
         }
 
         const bar = el('div', 'health-bar');
+        const redraw = [];      // lo que cambia al marcar o desmarcar
         function drawBar() {
             const chosen = game.items.filter(i => selected.has(i.id));
             const bytes = chosen.reduce((sum, i) => sum + i.memory, 0);
@@ -119,32 +116,95 @@ const Boosters = (() => {
             bar.appendChild(btn);
         }
 
-        KINDS.forEach(kind => {
-            const items = game.items.filter(i => i.kind === kind.id);
-            if (!items.length) return;
-            list.appendChild(el('div', 'health-group', kind.title));
-            list.appendChild(el('p', 'un-note', kind.note));
-            items.forEach(item => {
-                const line = el('label', 'health-item');
-                const chk = el('input');
-                chk.type = 'checkbox';
-                chk.checked = selected.has(item.id);
-                chk.disabled = busy;
-                chk.onchange = () => {
-                    if (chk.checked) selected.add(item.id); else selected.delete(item.id);
-                    drawBar();
-                };
-                line.appendChild(chk);
-                const text = el('span', 'health-label', item.name);
-                text.title = item.exe;
-                text.appendChild(el('span', 'health-hint', item.why
-                    + (item.window ? ' It has a window open.' : ' It runs in the background.')
-                    + (item.kept ? ' You chose to keep it open.' : '')));
-                line.appendChild(text);
-                line.appendChild(el('span', 'health-value', usage(item)));
-                list.appendChild(line);
+        // Marca o desmarca y lo recuerda para la próxima vez
+        function tick(items, on) {
+            items.forEach(i => {
+                if (selected.has(i.id) === on) return;
+                if (on) selected.add(i.id); else selected.delete(i.id);
+                api().elegir_juego(i.id, on);
             });
-        });
+            redraw.forEach(draw => draw());
+            drawBar();
+        }
+
+        function checkbox(items) {
+            const chk = el('input');
+            chk.type = 'checkbox';
+            chk.disabled = busy;
+            chk.onclick = e => e.stopPropagation();     // no abre ni cierra el grupo
+            chk.onchange = () => tick(items, chk.checked);
+            redraw.push(() => {
+                const n = items.filter(i => selected.has(i.id)).length;
+                chk.checked = n === items.length;
+                chk.indeterminate = n > 0 && n < items.length;
+            });
+            return chk;
+        }
+
+        function appLine(item, withBox) {
+            const line = el(withBox ? 'label' : 'div', 'health-item');
+            if (withBox) line.appendChild(checkbox([item]));
+            const text = el('span', 'health-label', item.name);
+            text.title = item.exe;
+            text.appendChild(el('span', 'health-hint', item.why
+                + (item.window ? ' It has a window open.' : ' It runs in the background.')));
+            line.appendChild(text);
+            line.appendChild(el('span', 'health-value', usage(item)));
+            return line;
+        }
+
+        // Un grupo plegado por tipo de app: una casilla para todo y, dentro, cada una
+        function category(name, items) {
+            const box = el('details', 'bo-category');
+            box.open = openGroups.has(name);
+            box.ontoggle = () => box.open ? openGroups.add(name) : openGroups.delete(name);
+            const head = el('summary');
+            head.appendChild(checkbox(items));
+            const title = el('span', 'health-label', name);
+            title.appendChild(el('span', 'health-hint', items.map(i => i.name).join(', ')));
+            head.appendChild(title);
+            const value = el('span', 'health-value');
+            redraw.push(() => {
+                const n = items.filter(i => selected.has(i.id)).length;
+                value.textContent = n + ' of ' + items.length + ' · ' + humanSize(items.reduce((sum, i) => sum + i.memory, 0));
+            });
+            head.appendChild(value);
+            box.appendChild(head);
+            items.forEach(item => box.appendChild(appLine(item, true)));
+            return box;
+        }
+
+        function section(title, note, items) {
+            if (!items.length) return;
+            list.appendChild(el('div', 'health-group', title));
+            list.appendChild(el('p', 'un-note', note));
+            const names = [...new Set(items.map(i => i.category))];
+            names.forEach(name => list.appendChild(category(name, items.filter(i => i.category === name))));
+        }
+
+        section('Will be closed', 'Not needed to play. Open a group to see each app. What you untick stays unticked next time.',
+            game.items.filter(i => i.kind === 'close'));
+        section('Your choice', 'Not ticked because you may be using them. What you tick stays ticked next time.',
+            game.items.filter(i => i.kind === 'optional'));
+
+        const needed = game.items.filter(i => i.kind === 'keep');
+        if (needed.length) {
+            list.appendChild(el('div', 'health-group', 'Stays open'));
+            list.appendChild(el('p', 'un-note', 'Something needs them to work, or closing them would not help. EZLife never closes these.'));
+            const box = el('details', 'bo-category');
+            box.open = openGroups.has('keep');
+            box.ontoggle = () => box.open ? openGroups.add('keep') : openGroups.delete('keep');
+            const head = el('summary');
+            const title = el('span', 'health-label', needed.length + (needed.length === 1 ? ' app' : ' apps'));
+            title.appendChild(el('span', 'health-hint', needed.map(i => i.name).join(', ')));
+            head.appendChild(title);
+            head.appendChild(el('span', 'health-value', humanSize(needed.reduce((sum, i) => sum + i.memory, 0))));
+            box.appendChild(head);
+            needed.forEach(item => box.appendChild(appLine(item, false)));
+            list.appendChild(box);
+        }
+
+        redraw.forEach(draw => draw());
         drawBar();
         list.appendChild(bar);
     }
@@ -252,8 +312,8 @@ const Boosters = (() => {
         if (tab.id === 'game') {
             if (busy && !game) return 'Looking at what is open...';
             if (!game) return 'Close what you do not need before playing';
-            const n = game.items.filter(i => i.kind === 'close').length;
-            return n + (n === 1 ? ' app' : ' apps') + ' not needed to play. Memory in use: '
+            const n = game.items.filter(i => i.kind !== 'keep').length;
+            return n + (n === 1 ? ' app' : ' apps') + ' you can close. Memory in use: '
                 + humanSize(game.memory.used) + ' of ' + humanSize(game.memory.total);
         }
         const active = stream ? stream.apps.filter(a => a.activo).length : 0;
@@ -268,7 +328,7 @@ const Boosters = (() => {
         const isGame = tab.id === 'game';
         document.getElementById('boHeadline').textContent = headline();
         document.getElementById('boDesc').textContent = isGame
-            ? 'Windows itself, antivirus and drivers are never touched. Nothing closes unless you confirm it.'
+            ? 'Windows, antivirus, drivers and what your devices need are never closed. Nothing closes unless you confirm it.'
             : 'Choose once what you open to stream. One button opens it all; what is already open is left alone.';
         document.getElementById('boAdd').style.display = isGame ? 'none' : '';
         document.querySelectorAll('#boAdd button').forEach(b => { b.disabled = busy; });

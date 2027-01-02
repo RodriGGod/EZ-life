@@ -244,6 +244,10 @@ class ConfigAPI:
         """Apps open now that could be closed to play. Read only."""
         return game.scan()
 
+    def elegir_juego(self, app_id, ticked):
+        """Remember that the user ticked or unticked an app of the game booster."""
+        return game.set_choice(app_id, ticked)
+
     def cerrar_para_jugar(self, ids):
         """Close the apps that the user selected and confirmed."""
         return game.close(ids)

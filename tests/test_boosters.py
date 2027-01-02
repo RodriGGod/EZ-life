@@ -32,26 +32,44 @@ def test_company_is_not_read_for_windows_programs():
     assert rules.is_protected(r"C:\Windows\System32\cmd.exe", ME, fail, ME, WINDOWS)
 
 
+BIG = 500 * 1024 ** 2
+
+
 @pytest.mark.parametrize("exe, company, kind", [
     (r"C:\Program Files\Google\Chrome\Application\chrome.exe", "Google LLC", "close"),
     (r"C:\Program Files\Microsoft OneDrive\OneDrive.exe", "Microsoft Corporation", "close"),   # known extra
     (r"C:\Users\me\AppData\Local\Medal\Medal.exe", "Medal B.V.", "close"),
-    (r"C:\Program Files (x86)\Steam\steam.exe", "Valve Corporation", "keep"),
-    (r"C:\Users\me\AppData\Local\Discord\app-1.0\Discord.exe", "Discord Inc.", "keep"),
-    (r"D:\SteamLibrary\steamapps\common\Game\game.exe", "Studio", "keep"),                  # a game
+    (r"C:\Program Files (x86)\Steam\steam.exe", "Valve Corporation", "optional"),
+    (r"C:\Users\me\AppData\Local\Discord\app-1.0\Discord.exe", "Discord Inc.", "optional"),
+    (r"D:\SteamLibrary\steamapps\common\Game\game.exe", "Studio", "optional"),              # a game
     (r"C:\Program Files\WindowsApps\Microsoft.Thing\Thing.exe", "Microsoft Corporation", "keep"),   # maybe Windows
+    (r"C:\Program Files\ASUS\ARMOURY CRATE Service\NoiseCancelingEngine.exe", "ASUS", "keep"),
+    (r"C:\Program Files\ASUS\ArmourySocketServer\ArmourySocketServer.exe", "ASUSTeK COMPUTER INC.", "keep"),
+    (r"C:\Program Files\LGHUB\lghub.exe", "Logitech, Inc.", "keep"),
+    (r"C:\Program Files\Riot Vanguard\vgtray.exe", "Riot Games, Inc.", "keep"),
     (r"C:\Apps\Unknown\unknown.exe", "Maker Inc", "close"),                                   # the booster decides
     (r"C:\Apps\Unknown\unknown.exe", None, "close"),
 ])
 def test_classify(exe, company, kind):
-    found, why = rules.classify(exe, company)
+    found, category, why = rules.classify(exe, company, memory=BIG)
     assert found == kind and why
+    assert bool(category) is (kind != "keep")
 
 
 def test_unknown_program_says_what_is_known_about_it():
-    why = rules.classify(r"C:\Apps\x\x.exe", "Maker Inc", "Photo Tool")[1]
+    why = rules.classify(r"C:\Apps\x\x.exe", "Maker Inc", "Photo Tool", memory=BIG)[2]
     assert "Photo Tool" in why and "Maker Inc" in why
-    assert "not stated" in rules.classify(r"C:\Apps\x\x.exe", None)[1]
+    assert "not stated" in rules.classify(r"C:\Apps\x\x.exe", None, memory=BIG)[2]
+
+
+@pytest.mark.parametrize("memory, cpu, window, kind", [
+    (4 * 1024 ** 2, 0, False, "keep"),      # small and idle in the background: not worth closing
+    (4 * 1024 ** 2, 0, True, "close"),      # an app the user has open
+    (4 * 1024 ** 2, 3, False, "close"),     # busy
+    (BIG, 0, False, "close"),               # big
+])
+def test_unknown_program_is_offered_only_when_closing_it_helps(memory, cpu, window, kind):
+    assert rules.classify(r"C:\Apps\x\x.exe", "Maker Inc", None, memory, cpu, window)[0] == kind
 
 
 # --- Game booster: grouping ---
@@ -168,13 +186,42 @@ def test_close_reports_what_windows_does_not_allow(desktop):
     assert answer["closed"] == [] and "administrator" in answer["failed"][0]["reason"]
 
 
-def test_close_remembers_what_was_unticked(desktop, config):
-    config.update_booster("game", {"conservar": ["not-open-now", "editor"]})
-    desktop("editor", FakeProc(1))      # kept before, ticked this time
-    desktop("clips", FakeProc(2))       # unticked this time
-    desktop("game", FakeProc(3))        # left open by EZLife: nothing to remember
-    game.close(["editor"])
-    assert game._kept(config) == {"not-open-now", "clips"}
+def test_close_never_touches_what_has_to_stay_open(desktop):
+    needed, = desktop("game", FakeProc(1))          # kind "keep" in this fixture
+    answer = game.close(["game"])
+    assert needed.alive and answer["closed"] == [] and answer["failed"] == []
+
+
+def test_choices_are_remembered_after_reopening_ezlife(tmp_path):
+    from core.config import Config
+    path = str(tmp_path / "config.json")
+    first = Config(path)
+    game.set_choice("clips", False, config=first)       # unticked something EZLife would close
+    game.set_choice("voice", True, config=first)        # ticked something optional
+    game.set_choice("clips", False, config=first)
+    first.update_category("video", atajo="alt gr+v")    # saving something else keeps them
+    assert game._choices(Config(path)) == {"clips": False, "voice": True}
+
+
+def test_stored_choice_wins_over_the_default_tick(monkeypatch, config):
+    exes = {1: r"C:\Apps\Clips\clips.exe", 2: r"C:\Apps\Notes\notes.exe", 3: r"C:\Apps\Discord\Discord.exe",
+            4: r"C:\Program Files\ASUS\lights.exe"}
+    companies = {4: "ASUS"}
+    monkeypatch.setattr(game, "read_processes", lambda: [
+        {"proc": FakeProc(pid), "pid": pid, "ppid": 0, "name": exe.rpartition("\\")[2], "exe": exe,
+         "user": "me", "created": pid} for pid, exe in exes.items()])
+    monkeypatch.setattr(game, "_own_pids", lambda: set())
+    monkeypatch.setattr(game.psutil, "Process", lambda: type("P", (), {"username": lambda self: "me"})())
+    monkeypatch.setattr(game, "describe", lambda exe: (companies.get(next(p for p, e in exes.items() if e == exe)), None))
+    monkeypatch.setattr(game, "_memory", lambda proc: 500 * 1024 ** 2)
+    monkeypatch.setattr(game.windows, "visible_windows", lambda: {})
+    game.set_choice(exes[1].lower(), False, config=config)
+    game.set_choice(exes[3].lower(), True, config=config)
+    game.set_choice(exes[4].lower(), True, config=config)      # cannot make a needed app closable
+
+    items = {item["name"]: item for item, _ in game._collect(sample=0, config=config)}
+    assert {name: (i["kind"], i["ticked"]) for name, i in items.items()} == {
+        "clips": ("close", False), "notes": ("close", True), "Discord": ("optional", True), "lights": ("keep", False)}
 
 
 # --- Streaming booster ---

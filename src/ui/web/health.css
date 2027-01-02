@@ -503,3 +503,45 @@ input[type="text"].un-search {
     border-left: 3px solid #fff;
     padding-left: 8px;
 }
+
+/* Grupo plegable de Game: casilla para todo el grupo, apps dentro */
+.bo-category {
+    border-top: 1px dashed #222;
+}
+
+.bo-category summary {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 6px 0;
+    color: #fff;
+    cursor: pointer;
+    list-style: none;
+}
+
+.bo-category summary::-webkit-details-marker {
+    display: none;
+}
+
+.bo-category summary:hover .health-label {
+    color: var(--accent);
+}
+
+.bo-category summary .health-hint {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.bo-category[open] summary .health-hint {
+    display: none;
+}
+
+.bo-category summary input[type="checkbox"] {
+    flex: 0 0 16px;
+    margin: 0;
+}
+
+.bo-category > .health-item {
+    margin-left: 30px;
+}
